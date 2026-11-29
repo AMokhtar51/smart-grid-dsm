@@ -2,3 +2,5 @@
 # Later teams may need:
 numpy
 pandas
+matplotlib
+pytest
