@@ -44,8 +44,8 @@ objective, net_import (24 slots), load_profile (24 slots)`.
 | File | What goes in it |
 |---|---|
 | `src/optimization/memetic.py` | `local_search(chrom)` + `run_memetic(seed)` — GA plus gene-shift hill climbing. Recipe in the docstring. |
-| `src/results/simulate.py` | `plot_profiles` (before/after load-profile figure) and `save_report` (comparative markdown: cost savings + peak shaving). The numeric wrappers are already done. |
-| `src/results/run_experiments.py` | The seed loop comparing GA vs MA, saving summaries and the final report to `results/`. |
+| `src/simulations/simulate.py` | `plot_profiles` (before/after load-profile figure) and `save_report` (comparative markdown: cost savings + peak shaving). The numeric wrappers are already done. |
+| `src/simulations/run_experiments.py` | The seed loop comparing GA vs MA, saving summaries and the final report to `results/`. |
 
 The two numbers your report is about:
 - **Cost savings**: `evaluator.savings(chrom)["cost_savings_pct"]`
@@ -57,11 +57,12 @@ matplotlib is already in requirements.txt. Output goes to `results/`.
 
 ## Definition of done
 
-- Team 2: `python -m src.results.run_experiments` runs 30 seeds x GA algorithm
-  within budget and writes a comparison summary to `results/`.
-- Team 3: `python -m src.results.run_experiments` runs 30 seeds x MA algorithm
-  within budget and writes a comparison summary to `results/`.
-  `results/` contains the before/after profile figure and a report
-  showing cost savings % and peak shaving % for the best schedule.
+- Team 2: `run_ga(seed)` finishes within the evaluation budget and its tests pass
+  (`python -m pytest tests/test_optimization.py`).
+- Team 3: `run_memetic(seed)` finishes within the budget, and
+  `python -m src.simulations.run_experiments` runs 30 seeds x GA and MA within
+  budget and writes a comparison summary to `results/`. `results/` also contains
+  the before/after profile figure and a report showing cost savings % and peak
+  shaving % for the best schedule.
 - `python tests/test_contract.py` still passes (goldens may be updated only if
   config/data changed — never by editing the test to match broken code).
