@@ -4,7 +4,10 @@ Smart-grid Demand Side Management: schedule shiftable home appliances over a 24-
 
 ## Overview
 
-This repository implements Phase 1 (Constraint Modelling): appliance profiles (power draw, duration, interruptible vs. uninterruptible cycles) and dynamic electricity pricing tiers. The optimisation algorithms (GA/MA) and simulation/reporting are downstream work that consume the constraints package in `src/constraints/`.
+This repository implements Phase 1 (Constraint Modelling): appliance profiles (power draw, duration, interruptible vs. uninterruptible cycles) and dynamic electricity pricing tiers, in `src/constraints/`.
+
+On top of the constraints package it provides the optimisation algorithms: a Genetic Algorithm (GA) and a Memetic Algorithm (MA, which adds a local search to the GA), both in `src/optimization/`. An experiment runner in `src/simulations/` compares GA and MA across seeds and evaluation budgets, and the simulation module produces the before/after load-profile plot and the comparative report in `results/`.
+
 
 ## Features
 
@@ -23,12 +26,14 @@ data/processed/appliances.json   Appliance profiles consumed by all teams
 data/raw/                        Raw REFIT CSV (gitignored; re-downloaded by collect.py)
 docs/CONTRACT.md                 Frozen v2 contract and schema
 docs/HANDOFF.md                  Handoff notes for GA/MA and results teams
+results/                         Output of run_experiments (summary and per-run CSVs, plot, report)
 src/constraints/                 Appliance model, pricing tiers, time grid, loaders
 src/data/collect.py              Derives appliance profiles from REFIT House 2
-src/optimization/                Config, evaluator, GA/MA stubs (downstream teams)
-src/results/                     Simulation/reporting stubs (downstream teams)
+src/optimization/                Config, evaluator, GA and MA (memetic) algorithms
+src/simulations/                 Experiment runner (GA vs MA) and simulation/reporting
 tests/test_constraints.py        Constraint schema, tier, loader tests
 tests/test_contract.py           Frozen evaluator contract tests
+tests/test_optimization.py       Operators, GA and MA tests
 ```
 
 ## Requirements
@@ -36,7 +41,9 @@ tests/test_contract.py           Frozen evaluator contract tests
 - Python 3.10+ (uses `int | None` type hints)
 - Standard library only for the constraints package
 - Optional: `numpy`, `pandas` (listed in `requirements.txt`; used by the notebook/downstream)
+- `matplotlib` (plots) and `pytest` (tests); these are added to `requirements.txt`
 - Internet access and ~325 MB disk space to run `src/data/collect.py`
+
 
 ## Installation
 
@@ -80,13 +87,14 @@ python tests/test_contract.py
 
 Expected output for both test commands: `ALL PASS`.
 
-Experiment runner (GA/MA comparison, simulation/reporting):
+Experiment runner (GA vs MA comparison on 30 seeds and several budgets):
 
 ```sh
-python -m src.results.run_experiments
+python -m src.simulations.run_experiments
 ```
 
-TODO: confirm — this entry point is currently a stub (`NotImplementedError`) in this snapshot.
+It writes `summary.md`, `summary.csv` and `runs.csv` to `results/`, plus the before/after load-profile plot and the markdown report produced by `simulate.py`.
+
 
 ## Usage example
 
@@ -105,6 +113,7 @@ print([a.name for a in appliances])
 ```sh
 python tests/test_constraints.py
 python tests/test_contract.py
+python -m pytest tests/test_optimization.py
 ```
 
 ## Troubleshooting
@@ -113,7 +122,7 @@ python tests/test_contract.py
 - `FileNotFoundError ... appliances.json`: run `python -m src.data.collect` to generate it.
 - `collect.py` downloads ~325 MB and may take several minutes; ensure network access and disk space.
 - Syntax errors on Python < 3.10: upgrade to Python 3.10+.
-- `python -m src.results.run_experiments` raises `NotImplementedError`: GA/MA and results modules are not implemented yet.
+
 
 ## Contributors and License
 
