@@ -36,7 +36,8 @@ Expected interface:
 """
 
 from src.optimization import evaluator
-
+from pathlib import Path
+import matplotlib.pyplot as plt
 
 def before_after_profiles(chromosome, scenario=None):
     return evaluator.before_after_profiles(chromosome, scenario=scenario)
@@ -47,8 +48,74 @@ def savings_summary(chromosome, scenario=None):
 
 
 def plot_profiles(chromosome, scenario=None, out=None):
-    raise NotImplementedError("plot_profiles not implemented in Split 1")
+    profiles = before_after_profiles(chromosome, scenario=scenario)
+
+    baseline = profiles["baseline"]
+    optimized = profiles["optimized"]
+
+    if len(baseline) != len(optimized):
+        raise ValueError("Baseline and optimized profiles must have the same length")
+
+    hours = range(len(baseline))
+
+    plt.figure(figsize=(12, 6))
+
+    plt.plot(hours, baseline, label="Baseline", marker="o")
+    plt.plot(hours, optimized, label="Optimized", marker="s")
+
+    plt.xlabel("Hour")
+    plt.ylabel("Net Electricity Import")
+    plt.title("Baseline vs Optimized Energy Profiles")
+    plt.xticks(list(hours))
+    plt.grid(True)
+    plt.legend()
+
+    if out is None:
+        out = Path("results") / "profiles_tou.png"
+    else:
+        out = Path(out)
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    plt.tight_layout()
+    plt.savefig(out)
+    plt.close()
+
+    return out
 
 
 def save_report(chromosome, scenario=None, out=None):
-    raise NotImplementedError("save_report not implemented in Split 1")
+    savings = savings_summary(chromosome, scenario=scenario)
+
+    report = f"""# Time-of-Use Optimization Report
+
+## Cost Analysis
+
+- Baseline Cost: {savings['baseline_cost']:.2f}
+- Optimized Cost: {savings['optimized_cost']:.2f}
+- Cost Savings: {savings['cost_savings']:.2f}
+- Cost Savings Percentage: {savings['cost_savings_pct']:.2f}%
+
+## Peak Load Analysis
+
+- Baseline Peak: {savings['baseline_peak']:.2f}
+- Optimized Peak: {savings['optimized_peak']:.2f}
+- Peak Savings Percentage: {savings['peak_savings_pct']:.2f}%
+
+## Conclusion
+
+The optimization results show the improvement
+achieved by scheduling appliances based on
+Time-of-Use electricity pricing.
+"""
+
+    if out is None:
+        out = Path("results") / "report_tou.md"
+    else:
+        out = Path(out)
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    out.write_text(report, encoding="utf-8")
+
+    return out
