@@ -1,4 +1,9 @@
 # Solver-side configuration: objective weights and GA parameters.
+#
+# The evaluator reports objective = W_COST * cost + W_PEAK * peak_kw
+# + W_PENALTY * violations. With the defaults below one kWh-equivalent of cost
+# and one kW of peak carry the same weight, while a single constraint
+# violation costs 1000, i.e. it dominates any plausible cost/peak term.
 
 W_COST = 1.0
 W_PEAK = 1.0

@@ -36,6 +36,11 @@ def _build_jobs(appliances):
     for name, a in appliances.items():
         if a.interruptible:
             chunk = a.min_run_slots or 1
+            # Interruptible appliances are split into back-to-back chunks of
+            # ``chunk`` slots. Any remainder (duration_slots % chunk) is
+            # intentionally dropped: chunks must be whole appliance cycles, so
+            # e.g. 5 slots with min_run_slots=2 yields two 2-slot jobs and one
+            # unused slot rather than a partial cycle.
             for i in range(a.duration_slots // chunk):
                 jobs.append(
                     {
