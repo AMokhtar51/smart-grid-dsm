@@ -157,7 +157,10 @@ def plot_history_comparison(ga_history, ma_history, scenario=None, out=None):
 
 
 def save_report(chromosome, scenario=None, out=None):
+    from src.simulations.peak_demo import ev_peak_floor
+
     savings = savings_summary(chromosome, scenario=scenario)
+    floor = ev_peak_floor()
 
     report = f"""# Time-of-Use Optimization Report
 
@@ -173,6 +176,16 @@ def save_report(chromosome, scenario=None, out=None):
 - Baseline Peak: {savings['baseline_peak']:.2f}
 - Optimized Peak: {savings['optimized_peak']:.2f}
 - Peak Savings Percentage: {savings['peak_savings_pct']:.2f}%
+
+## Peak Note (frozen instance)
+
+The EV-only lower bound on the net peak is {floor:.2f} kW. The frozen
+instance uses a 7.0 kW EV charger that must occupy four slots in 0..8, where
+solar generation is zero or weak, so at least one EV slot has net import
+7.0 + 0.5 = 7.5 kW. The optimised peak therefore cannot fall below the
+baseline peak on the frozen instance. See
+`results/peak_demo_relaxed_ev.md` for a clearly labelled **illustrative**
+relaxed-EV-window experiment; it is not a result for the frozen instance.
 
 ## Conclusion
 

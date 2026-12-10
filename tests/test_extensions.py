@@ -23,7 +23,7 @@ from src.optimization.operators import (
     mutate_shift,
     mutate_swap,
 )
-from src.simulations import simulate
+from src.simulations import peak_demo, simulate
 
 
 @contextmanager
@@ -246,3 +246,39 @@ def test_ga_elitism_zero_is_allowed():
     with _override_config(ELITISM=0):
         out = run_ga(5, budget=150)
     assert out["evaluations_used"] <= 150
+
+
+# --- P3: frozen peak floor and illustrative relaxed-window demo ------------
+
+
+def test_frozen_ev_peak_floor_is_7_5_kw():
+    assert peak_demo.ev_peak_floor() == pytest.approx(7.5)
+
+
+def test_peak_demo_reduces_peak_and_restores_frozen_config():
+    original_latest_end = config.APPLIANCES["ev_charger"].latest_end
+    original_jobs = config.JOBS
+    original_peak_weight = config.W_PEAK
+
+    demo = peak_demo.run_demo()
+
+    assert demo["optimized_peak"] < demo["baseline_peak"]
+    assert demo["peak_savings_pct"] > 0.0
+    assert demo["feasible"] is True
+    assert config.APPLIANCES["ev_charger"].latest_end == original_latest_end
+    assert config.JOBS is original_jobs
+    assert config.W_PEAK == original_peak_weight
+
+
+def test_peak_demo_outputs_are_clearly_labelled(tmp_path):
+    written = peak_demo.write_demo_outputs(results_dir=str(tmp_path))
+    for key in ("plot", "report", "csv"):
+        path = written[key]
+        assert os.path.exists(path)
+        assert os.path.getsize(path) > 0
+
+    report = open(written["report"], encoding="utf-8").read()
+    assert "NOT the frozen instance" in report
+    assert "experiment-only" in report
+    assert "EV-only lower bound" in report
+    assert "7.5 kW" in report
