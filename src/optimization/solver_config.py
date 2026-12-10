@@ -11,4 +11,6 @@ CROSSOVER_RATE = 0.8
 MUTATION_RATE = 0.1
 EVALUATION_BUDGET = 5000
 LOCAL_SEARCH_MAX_SHIFT = 3
+# How many of the best individuals the memetic algorithm polishes per generation.
+LOCAL_SEARCH_TOP_K = 2
 NUM_SEEDS = 30

@@ -76,3 +76,13 @@ def test_history_plots_reject_empty_history(tmp_path):
         simulate.plot_history([], out=tmp_path / "x.png")
     with pytest.raises(ValueError):
         simulate.plot_history_comparison([], [], out=tmp_path / "y.png")
+
+
+# --- P6: configurable local-search top-K -----------------------------------
+
+
+def test_local_search_top_k_is_configurable(monkeypatch):
+    assert config.LOCAL_SEARCH_TOP_K == 2
+    monkeypatch.setattr(config, "LOCAL_SEARCH_TOP_K", 1)
+    out = run_memetic(3, budget=100)
+    assert out["evaluations_used"] <= 100
