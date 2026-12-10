@@ -1,0 +1,4 @@
+setting,mean_objective,std_objective,mean_cost,mean_peak,feasible_runs,n_seeds,mean_evaluations
+random_reset,27.599999999999998,0.0,20.099999999999998,7.5,30,30,1000
+shift,27.6498,0.1895199743817394,20.1498,7.5,30,30,1000
+swap,27.6023,0.01259761882261865,20.1023,7.5,30,30,1000
