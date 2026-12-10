@@ -1,14 +1,41 @@
 import os
+import random
 import sys
+from contextlib import contextmanager
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.optimization import config, evaluator
-from src.optimization.ga import run_ga
+from src.optimization.ga import (
+    _rank_select,
+    _roulette_select,
+    _select_parent,
+    run_ga,
+)
 from src.optimization.memetic import run_memetic
+from src.optimization.operators import (
+    crossover_by_method,
+    crossover_two_point,
+    crossover_uniform,
+    mutate_by_method,
+    mutate_shift,
+    mutate_swap,
+)
 from src.simulations import simulate
+
+
+@contextmanager
+def _override_config(**kwargs):
+    old = {key: getattr(config, key) for key in kwargs}
+    try:
+        for key, value in kwargs.items():
+            setattr(config, key, value)
+        yield
+    finally:
+        for key, value in old.items():
+            setattr(config, key, value)
 
 
 # --- P1: per-generation history -------------------------------------------
@@ -86,3 +113,136 @@ def test_local_search_top_k_is_configurable(monkeypatch):
     monkeypatch.setattr(config, "LOCAL_SEARCH_TOP_K", 1)
     out = run_memetic(3, budget=100)
     assert out["evaluations_used"] <= 100
+
+
+# --- P2: alternative operators --------------------------------------------
+
+
+def _fake_population():
+    return [
+        ([1, 2, 3], {"objective": 10.0}),
+        ([4, 5, 6], {"objective": 5.0}),
+        ([7, 8, 9], {"objective": 20.0}),
+    ]
+
+
+def test_roulette_select_returns_a_real_parent():
+    pop = _fake_population()
+    rng = random.Random(11)
+    chosen = _roulette_select(pop, rng)
+    assert chosen in [chrom for chrom, _ in pop]
+
+
+def test_rank_select_returns_a_real_parent():
+    pop = _fake_population()
+    rng = random.Random(11)
+    chosen = _rank_select(pop, rng)
+    assert chosen in [chrom for chrom, _ in pop]
+
+
+def test_select_parent_unknown_method_raises():
+    with pytest.raises(ValueError):
+        _select_parent(_fake_population(), 3, random.Random(1), "nope")
+
+
+def test_two_point_crossover_preserves_length_and_parent_genes():
+    rng = random.Random(3)
+    p1 = [1, 2, 3, 4, 5, 6]
+    p2 = [11, 12, 13, 14, 15, 16]
+    c1, c2 = crossover_two_point(p1, p2, 1.0, rng)
+    assert len(c1) == len(p1) and len(c2) == len(p2)
+    for i, (a, b) in enumerate(zip(c1, c2)):
+        assert {a, b} == {p1[i], p2[i]}
+
+
+def test_two_point_crossover_rate_zero_copies_parents():
+    c1, c2 = crossover_two_point([1, 2, 3], [4, 5, 6], 0.0, random.Random(1))
+    assert c1 == [1, 2, 3]
+    assert c2 == [4, 5, 6]
+
+
+def test_uniform_crossover_preserves_length_and_parent_genes():
+    rng = random.Random(3)
+    p1 = [1, 2, 3, 4, 5, 6]
+    p2 = [11, 12, 13, 14, 15, 16]
+    c1, c2 = crossover_uniform(p1, p2, 1.0, rng)
+    assert len(c1) == len(p1) and len(c2) == len(p2)
+    for i, (a, b) in enumerate(zip(c1, c2)):
+        assert {a, b} == {p1[i], p2[i]}
+
+
+def test_uniform_crossover_rate_zero_copies_parents():
+    c1, c2 = crossover_uniform([1, 2, 3], [4, 5, 6], 0.0, random.Random(1))
+    assert c1 == [1, 2, 3]
+    assert c2 == [4, 5, 6]
+
+
+def test_mutate_shift_respects_bounds_and_changes_mid_range_genes():
+    bounds = [(0, 10), (0, 10), (0, 10)]
+    out = mutate_shift([5, 5, 5], bounds, 1.0, random.Random(2))
+    assert out != [5, 5, 5]
+    for gene, (low, high) in zip(out, bounds):
+        assert low <= gene <= high
+
+
+def test_mutate_shift_clamps_at_edges():
+    bounds = [(0, 0), (1, 1)]
+    for seed in range(20):
+        out = mutate_shift([0, 1], bounds, 1.0, random.Random(seed))
+        assert out == [0, 1]
+
+
+def test_mutate_swap_respects_bounds():
+    bounds = [(0, 2), (8, 12), (4, 6)]
+    for seed in range(20):
+        out = mutate_swap([1, 10, 5], bounds, 1.0, random.Random(seed))
+        for gene, (low, high) in zip(out, bounds):
+            assert low <= gene <= high
+
+
+def test_operator_dispatch_rejects_unknown_methods():
+    with pytest.raises(ValueError):
+        crossover_by_method([1], [2], 1.0, random.Random(1), method="nope")
+    with pytest.raises(ValueError):
+        mutate_by_method([1], [(0, 2)], 1.0, random.Random(1), method="nope")
+
+
+@pytest.mark.parametrize("method", ["tournament", "roulette", "rank"])
+def test_ga_parent_selection_methods_run(method):
+    with _override_config(PARENT_SELECTION=method):
+        out = run_ga(5, budget=150)
+    assert out["evaluations_used"] <= 150
+    assert len(out["best_chromosome"]) == config.N_GENES
+
+
+@pytest.mark.parametrize("method", ["one_point", "two_point", "uniform"])
+def test_ga_crossover_methods_run(method):
+    with _override_config(CROSSOVER_METHOD=method):
+        out = run_ga(5, budget=150)
+    assert out["evaluations_used"] <= 150
+
+
+@pytest.mark.parametrize("method", ["random_reset", "shift", "swap"])
+def test_ga_mutation_methods_run(method):
+    with _override_config(MUTATION_METHOD=method):
+        out = run_ga(5, budget=150)
+    assert out["evaluations_used"] <= 150
+
+
+@pytest.mark.parametrize("method", ["generational", "mu_plus_lambda"])
+def test_ga_survivor_methods_run(method):
+    with _override_config(SURVIVOR_SELECTION=method):
+        out = run_ga(5, budget=150)
+    assert out["evaluations_used"] <= 150
+
+
+def test_ga_rejects_unknown_survivor_selection():
+    with _override_config(SURVIVOR_SELECTION="nope"):
+        with pytest.raises(ValueError):
+            run_ga(5, budget=150)
+
+
+def test_ga_elitism_zero_is_allowed():
+    with _override_config(ELITISM=0):
+        out = run_ga(5, budget=150)
+    assert out["evaluations_used"] <= 150

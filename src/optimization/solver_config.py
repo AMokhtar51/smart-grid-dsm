@@ -9,6 +9,12 @@ TOURNAMENT_SIZE = 3
 ELITISM = 2
 CROSSOVER_RATE = 0.8
 MUTATION_RATE = 0.1
+
+# Operator choices. Defaults reproduce the original GA exactly.
+PARENT_SELECTION = "tournament"   # tournament | roulette | rank
+CROSSOVER_METHOD = "one_point"    # one_point | two_point | uniform
+MUTATION_METHOD = "random_reset"  # random_reset | shift | swap
+SURVIVOR_SELECTION = "generational"  # generational | mu_plus_lambda
 EVALUATION_BUDGET = 5000
 LOCAL_SEARCH_MAX_SHIFT = 3
 # How many of the best individuals the memetic algorithm polishes per generation.

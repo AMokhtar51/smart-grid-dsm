@@ -12,10 +12,14 @@ from src.optimization import config, evaluator
 from src.optimization.ga import (
     _history_entry,
     _init_population,
+    _select_parent,
     _to_int,
-    _tournament_select,
 )
-from src.optimization.operators import clamp, crossover, mutate
+from src.optimization.operators import (
+    clamp,
+    crossover_by_method,
+    mutate_by_method,
+)
 
 # How many of the best individuals get polished each generation.
 LOCAL_SEARCH_TOP_K = 2
@@ -84,6 +88,10 @@ def run_memetic(seed, budget=None, record_history=False):
     elitism = config.ELITISM
     crossover_rate = config.CROSSOVER_RATE
     mutation_rate = config.MUTATION_RATE
+    parent_selection = getattr(config, "PARENT_SELECTION", "tournament")
+    crossover_method = getattr(config, "CROSSOVER_METHOD", "one_point")
+    mutation_method = getattr(config, "MUTATION_METHOD", "random_reset")
+    survivor_selection = getattr(config, "SURVIVOR_SELECTION", "generational")
 
     if pop_size < 1:
         raise ValueError("POPULATION_SIZE must be at least 1")
@@ -93,6 +101,8 @@ def run_memetic(seed, budget=None, record_history=False):
         raise ValueError("TOURNAMENT_SIZE must be at least 1")
     if not (0 <= elitism < pop_size):
         raise ValueError("ELITISM must satisfy 0 <= ELITISM < POPULATION_SIZE")
+    if survivor_selection not in ("generational", "mu_plus_lambda"):
+        raise ValueError(f"unknown survivor selection method: {survivor_selection!r}")
 
     bounds = [(job["earliest_start"], job["latest_start"]) for job in config.JOBS]
 
@@ -162,25 +172,45 @@ def run_memetic(seed, budget=None, record_history=False):
             break
 
         n_elites = min(elitism, len(evaluated_pop))
-        next_pop = [(list(chrom), res) for chrom, res in evaluated_pop[:n_elites]]
+        elites = [(list(chrom), res) for chrom, res in evaluated_pop[:n_elites]]
+        target_offspring = max(0, pop_size - n_elites)
+        offspring = []
 
-        while len(next_pop) < pop_size and evaluator.eval_count() < max_evals:
-            parent1 = _tournament_select(evaluated_pop, tournament_size, rng)
-            parent2 = _tournament_select(evaluated_pop, tournament_size, rng)
+        while len(offspring) < target_offspring and evaluator.eval_count() < max_evals:
+            parent1 = _select_parent(
+                evaluated_pop, tournament_size, rng, parent_selection
+            )
+            parent2 = _select_parent(
+                evaluated_pop, tournament_size, rng, parent_selection
+            )
 
-            child1, child2 = crossover(parent1, parent2, crossover_rate, rng)
+            child1, child2 = crossover_by_method(
+                parent1, parent2, crossover_rate, rng, method=crossover_method
+            )
 
             for child in (child1, child2):
-                if len(next_pop) >= pop_size or evaluator.eval_count() >= max_evals:
+                if (
+                    len(offspring) >= target_offspring
+                    or evaluator.eval_count() >= max_evals
+                ):
                     break
-                child = mutate(child, bounds, mutation_rate, rng)
+                child = mutate_by_method(
+                    child, bounds, mutation_rate, rng, method=mutation_method
+                )
                 child = [_to_int(g) for g in clamp(child, bounds)]
 
                 res = evaluator.evaluate(child, scenario="tou")
-                next_pop.append((child, res))
+                offspring.append((child, res))
                 if res["objective"] < best_result["objective"]:
                     best_chrom = list(child)
                     best_result = res
+
+        if survivor_selection == "generational":
+            next_pop = elites + offspring
+        else:
+            combined = evaluated_pop + offspring
+            combined.sort(key=lambda item: item[1]["objective"])
+            next_pop = [(list(chrom), res) for chrom, res in combined[:pop_size]]
 
         evaluated_pop = next_pop
         generation += 1
