@@ -39,6 +39,7 @@ def _hill_climb(chromosome, result, max_evals, bounds):
     best = list(chromosome)
     best_res = result
     shifts = _shift_list()
+    scenario = getattr(config, "OPTIMIZE_SCENARIO", "tou")
 
     improved = True
     while improved:
@@ -53,7 +54,7 @@ def _hill_climb(chromosome, result, max_evals, bounds):
                     return best, best_res
                 candidate = list(best)
                 candidate[i] = new_slot
-                cand_res = evaluator.evaluate(candidate, scenario="tou")
+                cand_res = evaluator.evaluate(candidate, scenario=scenario)
                 if cand_res["objective"] < best_res["objective"]:
                     best, best_res = candidate, cand_res
                     improved = True
@@ -67,7 +68,8 @@ def local_search(chromosome, budget=None):
     start = [_to_int(g) for g in clamp(chromosome, bounds)]
     if evaluator.eval_count() >= max_evals:
         return start
-    start_res = evaluator.evaluate(start, scenario="tou")
+    scenario = getattr(config, "OPTIMIZE_SCENARIO", "tou")
+    start_res = evaluator.evaluate(start, scenario=scenario)
     best, _ = _hill_climb(start, start_res, max_evals, bounds)
     return best
 
@@ -92,6 +94,7 @@ def run_memetic(seed, budget=None, record_history=False):
     crossover_method = getattr(config, "CROSSOVER_METHOD", "one_point")
     mutation_method = getattr(config, "MUTATION_METHOD", "random_reset")
     survivor_selection = getattr(config, "SURVIVOR_SELECTION", "generational")
+    scenario = getattr(config, "OPTIMIZE_SCENARIO", "tou")
 
     if pop_size < 1:
         raise ValueError("POPULATION_SIZE must be at least 1")
@@ -115,7 +118,7 @@ def run_memetic(seed, budget=None, record_history=False):
     for chrom in initial_pop:
         if evaluator.eval_count() >= max_evals:
             break
-        res = evaluator.evaluate(chrom, scenario="tou")
+        res = evaluator.evaluate(chrom, scenario=scenario)
         evaluated_pop.append((chrom, res))
         if best_result is None or res["objective"] < best_result["objective"]:
             best_chrom = list(chrom)
@@ -199,7 +202,7 @@ def run_memetic(seed, budget=None, record_history=False):
                 )
                 child = [_to_int(g) for g in clamp(child, bounds)]
 
-                res = evaluator.evaluate(child, scenario="tou")
+                res = evaluator.evaluate(child, scenario=scenario)
                 offspring.append((child, res))
                 if res["objective"] < best_result["objective"]:
                     best_chrom = list(child)

@@ -105,6 +105,7 @@ def run_ga(seed: int, budget: int | None = None, record_history: bool = False) -
     crossover_method = getattr(config, "CROSSOVER_METHOD", "one_point")
     mutation_method = getattr(config, "MUTATION_METHOD", "random_reset")
     survivor_selection = getattr(config, "SURVIVOR_SELECTION", "generational")
+    scenario = getattr(config, "OPTIMIZE_SCENARIO", "tou")
 
     if pop_size < 1:
         raise ValueError("POPULATION_SIZE must be at least 1")
@@ -128,7 +129,7 @@ def run_ga(seed: int, budget: int | None = None, record_history: bool = False) -
     for chrom in initial_pop:
         if evaluator.eval_count() >= max_evals:
             break
-        res = evaluator.evaluate(chrom, scenario="tou")
+        res = evaluator.evaluate(chrom, scenario=scenario)
         evaluated_pop.append((chrom, res))
         if best_result is None or res["objective"] < best_result["objective"]:
             best_chrom = list(chrom)
@@ -174,7 +175,7 @@ def run_ga(seed: int, budget: int | None = None, record_history: bool = False) -
                 )
                 child = [_to_int(g) for g in clamp(child, bounds)]
 
-                res = evaluator.evaluate(child, scenario="tou")
+                res = evaluator.evaluate(child, scenario=scenario)
                 offspring.append((child, res))
                 if res["objective"] < best_result["objective"]:
                     best_chrom = list(child)

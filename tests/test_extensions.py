@@ -23,7 +23,7 @@ from src.optimization.operators import (
     mutate_shift,
     mutate_swap,
 )
-from src.simulations import peak_demo, simulate
+from src.simulations import peak_demo, run_experiments, simulate
 
 
 @contextmanager
@@ -282,3 +282,66 @@ def test_peak_demo_outputs_are_clearly_labelled(tmp_path):
     assert "experiment-only" in report
     assert "EV-only lower bound" in report
     assert "7.5 kW" in report
+
+
+# --- P4: scenario-aware optimisation and reporting -------------------------
+
+
+def test_optimize_scenario_key_is_used_by_ga():
+    with _override_config(OPTIMIZE_SCENARIO="flat"):
+        out = run_ga(3, budget=150)
+    chromosome = out["best_chromosome"]
+    expected = evaluator.evaluate(chromosome, scenario="flat")["cost"]
+    assert out["best_result"]["cost"] == pytest.approx(expected)
+
+
+def test_optimize_scenario_key_is_used_by_ma():
+    with _override_config(OPTIMIZE_SCENARIO="spiky"):
+        out = run_memetic(3, budget=200)
+    chromosome = out["best_chromosome"]
+    expected = evaluator.evaluate(chromosome, scenario="spiky")["cost"]
+    assert out["best_result"]["cost"] == pytest.approx(expected)
+
+
+def test_run_one_records_selected_scenario():
+    row = run_experiments._run_one("GA", 0, budget=100, scenario="flat")
+    assert row["scenario"] == "flat"
+    expected = evaluator.evaluate(row["chromosome"], scenario="flat")
+    assert row["cost"] == pytest.approx(expected["cost"])
+
+
+def test_plot_profiles_uses_scenario_filename(tmp_path):
+    path = simulate.plot_profiles(
+        evaluator.baseline_chromosome(), scenario="flat", out=tmp_path / "flat.png"
+    )
+    assert path.exists() and path.stat().st_size > 0
+
+
+def test_report_has_scenario_sources_and_per_slot_table(tmp_path):
+    path = simulate.save_report(
+        evaluator.baseline_chromosome(), scenario="spiky", out=tmp_path / "spiky.md"
+    )
+    text = open(path, encoding="utf-8").read()
+    assert "Spiky-price Optimization Report" in text
+    assert "REFIT" in text and "House 2" in text
+    assert "Per-slot profiles" in text
+    assert "| 0 |" in text
+    assert "final code" in text
+    assert "Peak Note (frozen instance)" in text
+
+
+def test_discussion_runner_smoke(tmp_path):
+    summaries = run_experiments.run_discussion_experiments.run_all(
+        budget=100, seeds=[0, 1], results_dir=str(tmp_path)
+    )
+    assert set(summaries) == {
+        "parent_selection",
+        "crossover",
+        "mutation",
+        "population_size",
+        "survivor_selection",
+        "elitism",
+        "local_search",
+    }
+    assert (tmp_path / "discussion_summary.md").exists()
+    assert (tmp_path / "discussion_parent_selection.png").exists()
