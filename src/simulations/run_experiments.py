@@ -161,6 +161,27 @@ def main():
     except NotImplementedError as e:
         print(f"Skipped plot/report (simulate.py not finished yet): {e}")
 
+    # Convergence plots need per-generation history; re-run the best run of
+    # each algorithm at the full budget (same seed -> identical result).
+    histories = {}
+    for algorithm, run in (("GA", ga.run_ga), ("MA", memetic.run_memetic)):
+        candidates = [r for r in full if r["algorithm"] == algorithm]
+        best_row = min(candidates, key=lambda r: r["objective"])
+        out = run(best_row["seed"], config.EVALUATION_BUDGET, record_history=True)
+        histories[algorithm] = out["history"]
+        print(
+            f"convergence {algorithm}:",
+            simulate.plot_history(
+                out["history"], algorithm=algorithm, scenario=SCENARIO
+            ),
+        )
+    print(
+        "convergence compare:",
+        simulate.plot_history_comparison(
+            histories["GA"], histories["MA"], scenario=SCENARIO
+        ),
+    )
+
     print(f"Summary written to {RESULTS_DIR}/")
 
 

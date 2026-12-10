@@ -27,8 +27,25 @@ def _tournament_select(evaluated_pop, tournament_size, rng):
     return list(winner)
 
 
-def run_ga(seed: int, budget: int | None = None) -> dict:
-    """Run the Genetic Algorithm for a given seed and evaluation budget."""
+def _history_entry(generation, evaluated_pop):
+    """Summarise the current population for one generation."""
+    objectives = [result["objective"] for _, result in evaluated_pop]
+    return {
+        "generation": generation,
+        "best": min(objectives),
+        "mean": sum(objectives) / len(objectives),
+        "worst": max(objectives),
+        "evaluations": evaluator.eval_count(),
+    }
+
+
+def run_ga(seed: int, budget: int | None = None, record_history: bool = False) -> dict:
+    """Run the Genetic Algorithm for a given seed and evaluation budget.
+
+    When ``record_history`` is true, the returned dict also contains a
+    ``history`` list with one summary row per generation. The default keeps
+    the historical return shape (no history key).
+    """
     rng = random.Random(seed)
     evaluator.reset_eval_count()
 
@@ -68,6 +85,11 @@ def run_ga(seed: int, budget: int | None = None) -> dict:
     if not evaluated_pop or best_chrom is None:
         raise ValueError("Initial population evaluation failed")
 
+    history = []
+    generation = 0
+    if record_history:
+        history.append(_history_entry(generation, evaluated_pop))
+
     # Evolve generations until budget is exhausted
     while evaluator.eval_count() < max_evals:
         evaluated_pop.sort(key=lambda item: item[1]["objective"])
@@ -94,9 +116,15 @@ def run_ga(seed: int, budget: int | None = None) -> dict:
                     best_result = res
 
         evaluated_pop = next_pop
+        generation += 1
+        if record_history:
+            history.append(_history_entry(generation, evaluated_pop))
 
-    return {
+    out = {
         "best_chromosome": list(best_chrom),
         "best_result": best_result,
         "evaluations_used": evaluator.eval_count(),
     }
+    if record_history:
+        out["history"] = history
+    return out

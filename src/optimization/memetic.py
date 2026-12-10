@@ -6,9 +6,15 @@ local_search and the improved genes are written back into the population.
 """
 
 import random
+import time
 
 from src.optimization import config, evaluator
-from src.optimization.ga import _init_population, _to_int, _tournament_select
+from src.optimization.ga import (
+    _history_entry,
+    _init_population,
+    _to_int,
+    _tournament_select,
+)
 from src.optimization.operators import clamp, crossover, mutate
 
 # How many of the best individuals get polished each generation.
@@ -62,8 +68,13 @@ def local_search(chromosome, budget=None):
     return best
 
 
-def run_memetic(seed, budget=None):
-    """Run the Memetic Algorithm for a given seed and evaluation budget."""
+def run_memetic(seed, budget=None, record_history=False):
+    """Run the Memetic Algorithm for a given seed and evaluation budget.
+
+    When ``record_history`` is true, the returned dict also contains a
+    ``history`` list with one row per generation (including the local-search
+    evaluations and wall-clock time spent in that generation).
+    """
     rng = random.Random(seed)
     evaluator.reset_eval_count()
 
@@ -104,18 +115,35 @@ def run_memetic(seed, budget=None):
         raise ValueError("Initial population evaluation failed")
 
     polished = set()  # chromosomes already local optima: don't polish again
+    top_k = getattr(config, "LOCAL_SEARCH_TOP_K", LOCAL_SEARCH_TOP_K)
+
+    history = []
+    generation = 0
+    if record_history:
+        entry = _history_entry(generation, evaluated_pop)
+        entry["local_search_evaluations"] = 0
+        entry["local_search_time"] = 0.0
+        history.append(entry)
 
     while evaluator.eval_count() < max_evals:
         evaluated_pop.sort(key=lambda item: item[1]["objective"])
 
+        generation_ls_evals = 0
+        generation_ls_time = 0.0
         # Memetic step: local search on the top individuals
-        for k in range(min(LOCAL_SEARCH_TOP_K, len(evaluated_pop))):
+        for k in range(min(top_k, len(evaluated_pop))):
             if evaluator.eval_count() >= max_evals:
                 break
             chrom, res = evaluated_pop[k]
             if tuple(chrom) in polished:
                 continue
+            evals_before = evaluator.eval_count()
+            if record_history:
+                start_time = time.perf_counter()
             new_chrom, new_res = _hill_climb(chrom, res, max_evals, bounds)
+            if record_history:
+                generation_ls_time += time.perf_counter() - start_time
+                generation_ls_evals += evaluator.eval_count() - evals_before
             polished.add(tuple(chrom))
             polished.add(tuple(new_chrom))
             if new_res["objective"] < res["objective"]:
@@ -125,6 +153,12 @@ def run_memetic(seed, budget=None):
                     best_result = new_res
         evaluated_pop.sort(key=lambda item: item[1]["objective"])
         if evaluator.eval_count() >= max_evals:
+            generation += 1
+            if record_history:
+                entry = _history_entry(generation, evaluated_pop)
+                entry["local_search_evaluations"] = generation_ls_evals
+                entry["local_search_time"] = generation_ls_time
+                history.append(entry)
             break
 
         n_elites = min(elitism, len(evaluated_pop))
@@ -149,9 +183,18 @@ def run_memetic(seed, budget=None):
                     best_result = res
 
         evaluated_pop = next_pop
+        generation += 1
+        if record_history:
+            entry = _history_entry(generation, evaluated_pop)
+            entry["local_search_evaluations"] = generation_ls_evals
+            entry["local_search_time"] = generation_ls_time
+            history.append(entry)
 
-    return {
+    out = {
         "best_chromosome": list(best_chrom),
         "best_result": best_result,
         "evaluations_used": evaluator.eval_count(),
     }
+    if record_history:
+        out["history"] = history
+    return out

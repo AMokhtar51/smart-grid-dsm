@@ -84,6 +84,78 @@ def plot_profiles(chromosome, scenario=None, out=None):
     return out
 
 
+def _scenario_label(scenario):
+    return scenario if scenario is not None else "tou"
+
+
+def plot_history(history, algorithm="GA", scenario=None, out=None):
+    """Plot best/mean/worst objective per generation for one algorithm."""
+    if not history:
+        raise ValueError("history must contain at least one generation")
+
+    generations = [row["generation"] for row in history]
+    best = [row["best"] for row in history]
+    mean = [row["mean"] for row in history]
+    worst = [row["worst"] for row in history]
+    label = _scenario_label(scenario)
+
+    plt.figure(figsize=(10, 6))
+    plt.plot(generations, best, label="Best", marker="o")
+    plt.plot(generations, mean, label="Mean", marker="s")
+    plt.plot(generations, worst, label="Worst", marker="^")
+    plt.xlabel("Generation")
+    plt.ylabel("Objective (lower is better)")
+    plt.title(f"{algorithm} convergence - {label} pricing")
+    plt.grid(True)
+    plt.legend()
+
+    if out is None:
+        out = Path("results") / f"convergence_{algorithm.lower()}_{label}.png"
+    else:
+        out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plt.tight_layout()
+    plt.savefig(out)
+    plt.close()
+    return out
+
+
+def plot_history_comparison(ga_history, ma_history, scenario=None, out=None):
+    """Plot the best objective per generation for GA and MA on one figure."""
+    if not ga_history or not ma_history:
+        raise ValueError("both histories must contain at least one generation")
+    label = _scenario_label(scenario)
+
+    plt.figure(figsize=(10, 6))
+    plt.plot(
+        [row["generation"] for row in ga_history],
+        [row["best"] for row in ga_history],
+        label="GA best",
+        marker="o",
+    )
+    plt.plot(
+        [row["generation"] for row in ma_history],
+        [row["best"] for row in ma_history],
+        label="MA best",
+        marker="s",
+    )
+    plt.xlabel("Generation")
+    plt.ylabel("Best objective (lower is better)")
+    plt.title(f"GA vs MA convergence - {label} pricing")
+    plt.grid(True)
+    plt.legend()
+
+    if out is None:
+        out = Path("results") / f"convergence_compare_{label}.png"
+    else:
+        out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plt.tight_layout()
+    plt.savefig(out)
+    plt.close()
+    return out
+
+
 def save_report(chromosome, scenario=None, out=None):
     savings = savings_summary(chromosome, scenario=scenario)
 
