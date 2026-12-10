@@ -1,4 +1,5 @@
 def clamp(chromosome , bounds):
+    """Ensures that each gene in the chromosome is within the specified bounds."""
     if len(chromosome) != len(bounds):
         raise ValueError("Chromosome and bounds must have the same lenghth")
     result = []
@@ -18,6 +19,7 @@ def clamp(chromosome , bounds):
 
 
 def crossover(parent1 , parent2 , crossover_rate ,rng):
+    """Combines genes from two parent chromosomes to create two offspring chromosomes."""
     if len(parent1) != len(parent2):
         raise ValueError("Parents must have the same length")
     if rng.random() >= crossover_rate or len(parent1) < 2:
@@ -32,6 +34,7 @@ def crossover(parent1 , parent2 , crossover_rate ,rng):
 
 
 def mutate(chromosome , bounds , mutation_rate , rng):
+    """Randomly alters genes in a chromosome based on the mutation rate."""
     if len(chromosome) != len(bounds):
         raise ValueError("Chromosome and bounds must have the same length")
     

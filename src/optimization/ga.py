@@ -12,6 +12,7 @@ def _to_int(value):
 
 
 def _init_population(pop_size, bounds, rng):
+    """Initialize a random population of chromosomes."""
     population = []
     for _ in range(pop_size):
         chrom = [rng.randint(low, high) for low, high in bounds]
