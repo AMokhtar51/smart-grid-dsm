@@ -10,9 +10,10 @@ Appliances not monitored in House 2 (EV charger, water heater) keep
 documented hand-set values, marked "assumed": true.
 
 Usage:
-    python -m src.data.collect
+    python -m src.data.collect --house 2
 """
 
+import argparse
 import csv
 import json
 import sys
@@ -27,9 +28,8 @@ sys.path.insert(0, str(REPO_ROOT))
 from src.constraints import Appliance, SLOTS_PER_DAY
 
 HOUSE_NUMBER = 2
-# REFIT House 2 cleaned CSV (Zenodo record 5063428, CC BY 4.0).
-ZENODO_URL = f"https://zenodo.org/records/5063428/files/CLEAN_House{HOUSE_NUMBER}.csv?download=1"
-RAW_FILE = RAW_DIR / f"CLEAN_House{HOUSE_NUMBER}.csv"
+# REFIT cleaned CSV (Zenodo record 5063428, CC BY 4.0).
+ZENODO_URL = "https://zenodo.org/records/5063428/files/CLEAN_House{house}.csv?download=1"
 
 # IAM column -> appliance name (REFIT ReadMe, House 2).
 COLUMNS = {
@@ -67,19 +67,21 @@ ASSUMED = {
 }
 
 
-def main():
-    if not RAW_FILE.exists():
-        _download(RAW_FILE)
-    profiles = _derive(RAW_FILE)
-    _write(profiles)
+def main(house=HOUSE_NUMBER):
+    raw_file = RAW_DIR / f"CLEAN_House{house}.csv"
+    if not raw_file.exists():
+        _download(house, raw_file)
+    profiles = _derive(raw_file)
+    _write(profiles, house)
     print(f"wrote {OUT_FILE}")
 
 
-def _download(dest):
+def _download(house, dest):
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"downloading {ZENODO_URL} -> {dest}")
+    url = ZENODO_URL.format(house=house)
+    print(f"downloading {url} -> {dest}")
     tmp = dest.with_suffix(dest.suffix + ".part")
-    with urllib.request.urlopen(ZENODO_URL) as r, open(tmp, "wb") as f:
+    with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
         done = 0
         while True:
             chunk = r.read(1 << 20)
@@ -198,7 +200,7 @@ def _profile(alias, events):
     }
 
 
-def _write(profiles):
+def _write(profiles, house=HOUSE_NUMBER):
     entries = []
     for name in sorted(profiles):
         p = profiles[name]
@@ -217,7 +219,7 @@ def _write(profiles):
         entries.append(a)
     out = {
         "slots_per_day": SLOTS_PER_DAY,
-        "source": f"REFIT Electrical Load Measurements (cleaned), Zenodo 5063428, House {HOUSE_NUMBER}, CC BY 4.0",
+        "source": f"REFIT Electrical Load Measurements (cleaned), Zenodo 5063428, House {house}, CC BY 4.0",
         "appliances": entries,
     }
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -227,4 +229,11 @@ def _write(profiles):
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--house",
+        type=int,
+        default=HOUSE_NUMBER,
+        help=f"REFIT house number to parse (default: {HOUSE_NUMBER})",
+    )
+    main(house=parser.parse_args().house)

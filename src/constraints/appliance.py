@@ -95,7 +95,12 @@ def load_appliances(path=None):
         )
     if cfg.get("slots_per_day", SLOTS_PER_DAY) != SLOTS_PER_DAY:
         raise ValueError(f"appliances file slots_per_day != {SLOTS_PER_DAY}")
-    return [Appliance.from_dict(d) for d in cfg["appliances"]]
+    appliances = [Appliance.from_dict(d) for d in cfg["appliances"]]
+    names = [a.name for a in appliances]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"duplicate appliance names: {duplicates}")
+    return appliances
 
 
 def _appliances_path(path):

@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 
@@ -181,6 +182,21 @@ def test_load_appliances_round_trip():
 def test_load_pricing_round_trip():
     p = load_pricing()
     assert PricingTiers.from_config(p.to_dict()) == p
+
+
+def test_load_appliances_rejects_duplicate_names(tmp_path):
+    path = tmp_path / "appliances.json"
+    item = _wm()
+    path.write_text(
+        json.dumps({"slots_per_day": SLOTS_PER_DAY, "appliances": [item, item]}),
+        encoding="utf-8",
+    )
+    try:
+        load_appliances(path)
+    except ValueError as exc:
+        assert "duplicate appliance names" in str(exc)
+    else:
+        raise AssertionError("duplicate appliance names accepted")
 
 
 def test_load_appliances_missing_file_message():

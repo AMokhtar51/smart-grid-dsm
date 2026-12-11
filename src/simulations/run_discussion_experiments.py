@@ -14,6 +14,9 @@ import os
 import statistics
 from contextlib import contextmanager
 
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from src.optimization import config, ga, memetic

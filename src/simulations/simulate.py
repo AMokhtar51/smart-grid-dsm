@@ -30,6 +30,10 @@ Generated files are written to results/ (kept by results/.gitkeep).
 
 from src.optimization import config, evaluator
 from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 def before_after_profiles(chromosome, scenario=None):
