@@ -1,5 +1,8 @@
 """Streamlit GUI.  Run with: streamlit run src/gui/app.py"""
 
+import sys
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
 
@@ -12,6 +15,9 @@ from src.optimization.operators import (
     SURVIVOR_SELECTIONS,
 )
 from src.optimization.overrides import overrides
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 
 DEFAULT_APPLIANCES = pd.DataFrame(
     [
