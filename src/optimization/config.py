@@ -1,55 +1,45 @@
-"""Optimization-side configuration, rebuilt on src.constraints.
-
-Appliances and ToU prices come from data/processed/appliances.json and
-config/pricing.json via the constraints module. This file keeps the frozen
-v1 interface the evaluator and GA rely on: JOBS, N_GENES, PRICES,
-PRICE_SCENARIOS, solar/base load, and solver weights.
-"""
+"""One optimisation instance: jobs, prices, solar/base load, weights, and GA/MA defaults."""
 
 import random
 
 from src.constraints import SLOTS_PER_DAY, load_appliances, load_pricing
-from src.optimization.solver_config import *
 
-_ORDER = ["washing_machine", "dishwasher", "ev_charger", "water_heater"]
+APPLIANCE_ORDER = ["washing_machine", "dishwasher", "ev_charger", "water_heater"]
 
-
-def _ordered(names):
-    known = [n for n in _ORDER if n in names]
-    return known + sorted(n for n in names if n not in _ORDER)
-
-
-APPLIANCES = {a.name: a for a in load_appliances()}
-for _n in _ordered(APPLIANCES):
-    APPLIANCES[_n] = APPLIANCES.pop(_n)
-
+# Naive user behaviour: interruptible appliances run back-to-back from here.
 BASELINE_START = {
     "washing_machine": 18,
     "dishwasher": 20,
-    "ev_charger": 5,
+    "ev_charger": 16,
     "water_heater": 18,
 }
 
+APPLIANCES = {a.name: a for a in load_appliances()}
+APPLIANCES = {name: APPLIANCES[name] for name in APPLIANCE_ORDER}
 
-def _build_jobs(appliances):
+
+def build_jobs(appliances, baseline_start):
+    """Build one start time per job.
+
+    Uninterruptible appliances become one job of ``duration_slots``.
+    Interruptible appliances become ``duration_slots`` one-slot chunk jobs.
+    ``latest_start`` is ``latest_end - duration_h`` (latest_end is exclusive).
+    """
     jobs = []
-    for name, a in appliances.items():
-        if a.interruptible:
-            chunk = a.min_run_slots or 1
-            # Interruptible appliances are split into back-to-back chunks of
-            # ``chunk`` slots. Any remainder (duration_slots % chunk) is
-            # intentionally dropped: chunks must be whole appliance cycles, so
-            # e.g. 5 slots with min_run_slots=2 yields two 2-slot jobs and one
-            # unused slot rather than a partial cycle.
-            for i in range(a.duration_slots // chunk):
+    for name in APPLIANCE_ORDER:
+        appliance = appliances[name]
+        base = baseline_start[name]
+        if appliance.interruptible:
+            for chunk in range(appliance.duration_slots):
                 jobs.append(
                     {
-                        "id": f"{name}_{i}",
+                        "id": f"{name}_{chunk}",
                         "appliance": name,
-                        "power_kw": a.power_kw,
-                        "duration_h": chunk,
-                        "earliest_start": a.earliest_start,
-                        "latest_start": a.latest_end - chunk,
+                        "power_kw": appliance.power_kw,
+                        "duration_h": 1,
+                        "earliest_start": appliance.earliest_start,
+                        "latest_start": appliance.latest_end - 1,
+                        "baseline_start": base + chunk,
                     }
                 )
         else:
@@ -57,30 +47,34 @@ def _build_jobs(appliances):
                 {
                     "id": name,
                     "appliance": name,
-                    "power_kw": a.power_kw,
-                    "duration_h": a.duration_slots,
-                    "earliest_start": a.earliest_start,
-                    "latest_start": a.latest_end - a.duration_slots,
+                    "power_kw": appliance.power_kw,
+                    "duration_h": appliance.duration_slots,
+                    "earliest_start": appliance.earliest_start,
+                    "latest_start": appliance.latest_end - appliance.duration_slots,
+                    "baseline_start": base,
                 }
             )
+    for job in jobs:
+        if not job["earliest_start"] <= job["baseline_start"] <= job["latest_start"]:
+            raise ValueError(f"invalid baseline start for job {job['id']}")
     return jobs
 
 
-_pricing = load_pricing()
-PRICES = _pricing.price_vector()
+JOBS = build_jobs(APPLIANCES, BASELINE_START)
+N_GENES = len(JOBS)
+SEARCH_SPACE_SIZE = 1
+for _job in JOBS:
+    SEARCH_SPACE_SIZE *= _job["latest_start"] - _job["earliest_start"] + 1
 
-_flat = [1.0] * SLOTS_PER_DAY
+PRICES = load_pricing().price_vector()
 
-_rng = random.Random(42)
-_spiky = list(PRICES)
-for _h in _rng.sample(range(SLOTS_PER_DAY), 4):
-    _spiky[_h] = PRICES[_h] * 3.0
+_FLAT = [1.0] * SLOTS_PER_DAY
+_SPIKY = list(PRICES)
+_RNG = random.Random(42)
+for _slot in _RNG.sample(range(SLOTS_PER_DAY), 4):
+    _SPIKY[_slot] = PRICES[_slot] * 3.0
 
-PRICE_SCENARIOS = {
-    "flat": _flat,
-    "tou": PRICES,
-    "spiky": _spiky,
-}
+PRICE_SCENARIOS = {"flat": _FLAT, "tou": PRICES, "spiky": _SPIKY}
 
 SOLAR_BY_HOUR = {
     6: 0.3,
@@ -97,34 +91,53 @@ SOLAR_BY_HOUR = {
     17: 0.8,
     18: 0.3,
 }
-SOLAR_KW = [SOLAR_BY_HOUR.get(h, 0.0) for h in range(SLOTS_PER_DAY)]
-
+SOLAR_KW = [SOLAR_BY_HOUR.get(hour, 0.0) for hour in range(SLOTS_PER_DAY)]
 BASE_LOAD_KW = [0.5] * SLOTS_PER_DAY
-
 USE_SOLAR = True
 USE_BASE_LOAD = True
 
-# Optional household power cap (kW); violation if exceeded in any slot.
+# Household power cap; every slot over the cap is a violation.
 HOUSEHOLD_LIMIT_KW = 10.0
+
+# objective = W_COST * cost + W_PEAK * peak + W_PENALTY * violations
+W_COST = 1.0
+W_PEAK = 10.0
+W_PENALTY = 1000.0
+
+POPULATION_SIZE = 50
+TOURNAMENT_SIZE = 3
+ELITISM = 2
+CROSSOVER_RATE = 0.8
+MUTATION_RATE = 0.1
+PARENT_SELECTION = "tournament"
+CROSSOVER_METHOD = "one_point"
+MUTATION_METHOD = "random_reset"
+SURVIVOR_SELECTION = "generational"
+OPTIMIZE_SCENARIO = "tou"
+EVALUATION_BUDGET = 5000
+LOCAL_SEARCH_TOP_K = 2
+LOCAL_SEARCH_MAX_SHIFT = 3
+LOCAL_SEARCH_GROUP_SHIFT = True
+NUM_SEEDS = 30
+SEEDS = list(range(NUM_SEEDS))
 
 
 def _validate():
-    for label, vals in (("SOLAR_KW", SOLAR_KW), ("BASE_LOAD_KW", BASE_LOAD_KW)):
-        if len(vals) != SLOTS_PER_DAY:
+    for label, values in (("SOLAR_KW", SOLAR_KW), ("BASE_LOAD_KW", BASE_LOAD_KW)):
+        if len(values) != SLOTS_PER_DAY:
             raise ValueError(f"{label} length must be {SLOTS_PER_DAY}")
-        for v in vals:
-            if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
+        for value in values:
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"{label} entries must be non-negative numbers")
-    if HOUSEHOLD_LIMIT_KW is not None and (
-        not isinstance(HOUSEHOLD_LIMIT_KW, (int, float))
-        or isinstance(HOUSEHOLD_LIMIT_KW, bool)
-        or HOUSEHOLD_LIMIT_KW < 0
-    ):
-        raise ValueError("HOUSEHOLD_LIMIT_KW must be a non-negative number or None")
+    if len(PRICES) != SLOTS_PER_DAY:
+        raise ValueError("PRICES length must be 24")
+    if not (isinstance(HOUSEHOLD_LIMIT_KW, (int, float)) and HOUSEHOLD_LIMIT_KW > 0):
+        raise ValueError("HOUSEHOLD_LIMIT_KW must be positive")
 
 
 _validate()
 
-JOBS = _build_jobs(APPLIANCES)
-N_GENES = len(JOBS)
-SEEDS = list(range(NUM_SEEDS))
+
+if __name__ == "__main__":
+    print(f"N_GENES = {N_GENES}")
+    print(f"SEARCH_SPACE_SIZE = {SEARCH_SPACE_SIZE}")

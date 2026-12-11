@@ -1,0 +1,60 @@
+{
+  "slots_per_day": 24,
+  "source": "REFIT Electrical Load Measurements (cleaned), Zenodo 5063428, House 2, CC BY 4.0",
+  "appliances": [
+    {
+      "name": "washing_machine",
+      "power_kw": 0.369,
+      "duration_slots": 2,
+      "interruptible": false,
+      "earliest_start": 8,
+      "latest_end": 22,
+      "assumed": false,
+      "assumed_fields": ["interruptible"],
+      "n_cycles": 350
+    },
+    {
+      "name": "dishwasher",
+      "power_kw": 0.747,
+      "duration_slots": 2,
+      "interruptible": false,
+      "earliest_start": 12,
+      "latest_end": 23,
+      "assumed": false,
+      "assumed_fields": ["interruptible"],
+      "n_cycles": 487
+    },
+    {
+      "name": "ev_charger",
+      "power_kw": 7.0,
+      "duration_slots": 4,
+      "interruptible": true,
+      "earliest_start": 0,
+      "latest_end": 20,
+      "assumed": true,
+      "assumed_fields": [
+        "power_kw",
+        "duration_slots",
+        "interruptible",
+        "earliest_start",
+        "latest_end"
+      ]
+    },
+    {
+      "name": "water_heater",
+      "power_kw": 2.0,
+      "duration_slots": 3,
+      "interruptible": true,
+      "earliest_start": 5,
+      "latest_end": 22,
+      "assumed": true,
+      "assumed_fields": [
+        "power_kw",
+        "duration_slots",
+        "interruptible",
+        "earliest_start",
+        "latest_end"
+      ]
+    }
+  ]
+}
