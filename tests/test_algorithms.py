@@ -352,6 +352,12 @@ def test_run_sweep_writes_evidence(tmp_path):
     summary = (tmp_path / "sweep_summary.md").read_text(encoding="utf-8")
     assert "EV-only minimum net peak" in summary
     assert "Chosen rule" in summary
+    chosen_at_bound = sum(
+        1
+        for row in rows
+        if row["w_peak"] == chosen and row["peak"] <= bound + 1e-9
+    )
+    assert f"({chosen_at_bound}/2 runs)" in summary
     assert (tmp_path / "chosen_w_peak.txt").read_text(encoding="utf-8").strip() == str(
         chosen
     )

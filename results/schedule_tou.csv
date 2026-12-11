@@ -1,0 +1,9 @@
+scenario,algorithm,appliance,runs,n_runs,interruptions
+tou,GA,washing_machine,11-12,1,0
+tou,GA,dishwasher,15-16,1,0
+tou,GA,ev_charger,"09-10, 13-14",2,1
+tou,GA,water_heater,"05-05, 11-12",2,1
+tou,MA,washing_machine,16-17,1,0
+tou,MA,dishwasher,12-13,1,0
+tou,MA,ev_charger,"09-09, 11-11, 13-13, 15-15",4,3
+tou,MA,water_heater,"10-10, 12-12, 14-14",3,2

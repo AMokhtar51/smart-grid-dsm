@@ -1,0 +1,9 @@
+scenario,algorithm,appliance,runs,n_runs,interruptions
+spiky,GA,washing_machine,14-15,1,0
+spiky,GA,dishwasher,15-16,1,0
+spiky,GA,ev_charger,10-13,1,0
+spiky,GA,water_heater,"05-05, 09-09, 14-14",3,2
+spiky,MA,washing_machine,14-15,1,0
+spiky,MA,dishwasher,15-16,1,0
+spiky,MA,ev_charger,10-13,1,0
+spiky,MA,water_heater,"05-05, 09-09, 14-14",3,2

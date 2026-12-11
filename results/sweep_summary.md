@@ -13,4 +13,4 @@ EV-only minimum net peak by exhaustive enumeration: 4.7000 kW. This is a lower b
 | 10 | GA | 15/30 | 26.0240 | 4.8735 | 0.77 | 1.17 | 28/30 |
 | 10 | MA | 11/30 | 25.7085 | 5.3000 | 1.00 | 1.37 | 30/30 |
 
-Chosen rule: smallest W_PEAK reaching the bound on more than half of all runs. Chosen W_PEAK = 10.
+Chosen rule: no W_PEAK reached the bound on more than half of all runs, so the fallback chose the weight with the most runs at the bound: W_PEAK = 10 (26/60 runs).

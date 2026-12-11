@@ -34,7 +34,7 @@ def _require_int(value, field):
         raise ValueError(f"{field} must be an int, got {value!r}")
 
 
-@dataclass(frozen=True)
+@dataclass
 class Appliance:
     """One shiftable appliance.
 
@@ -85,7 +85,7 @@ class Appliance:
             "earliest_start",
             "latest_end",
         }
-        object.__setattr__(self, "assumed_fields", tuple(self.assumed_fields))
+        self.assumed_fields = tuple(self.assumed_fields)
         unknown = set(self.assumed_fields) - known_fields
         if unknown:
             raise ValueError(f"{self.name}: unknown assumed fields {sorted(unknown)}")
@@ -151,7 +151,7 @@ def load_appliances(path=None):
     return appliances
 
 
-@dataclass(frozen=True)
+@dataclass
 class Tier:
     name: str
     start_hour: int
@@ -159,7 +159,7 @@ class Tier:
     price_per_kwh: float
 
 
-@dataclass(frozen=True)
+@dataclass
 class PricingTiers:
     tiers: tuple
 

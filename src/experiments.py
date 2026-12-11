@@ -591,9 +591,10 @@ def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
                 if row["w_peak"] == w and row["peak"] <= bound + TOL
             ),
         )
-    at_bound = sum(
+    total_at_bound = sum(
         1 for row in rows if row["w_peak"] == chosen and row["peak"] <= bound + TOL
     )
+    chosen_total = sum(1 for row in rows if row["w_peak"] == chosen)
     lines = [
         "# W_PEAK sweep",
         "",
@@ -611,9 +612,11 @@ def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
                 for row in rows
                 if row["w_peak"] == w_peak and row["algorithm"] == algorithm
             ]
-            at_bound = sum(1 for row in selected if row["peak"] <= bound + TOL)
+            selected_at_bound = sum(
+                1 for row in selected if row["peak"] <= bound + TOL
+            )
             lines.append(
-                f"| {w_peak} | {algorithm} | {at_bound}/{len(selected)} | "
+                f"| {w_peak} | {algorithm} | {selected_at_bound}/{len(selected)} | "
                 f"{statistics.median(row['cost'] for row in selected):.4f} | "
                 f"{statistics.median(row['peak'] for row in selected):.4f} | "
                 f"{statistics.mean(row['interruptions_ev'] for row in selected):.2f} | "
@@ -625,13 +628,13 @@ def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
             "",
             "Chosen rule: no W_PEAK reached the bound on more than half of all "
             f"runs, so the fallback chose the weight with the most runs at the "
-            f"bound: W_PEAK = {chosen} ({at_bound}/{len(rows)} runs).",
+            f"bound: W_PEAK = {chosen} ({total_at_bound}/{chosen_total} runs).",
         ]
     else:
         lines += [
             "",
             "Chosen rule: smallest W_PEAK reaching the bound on more than half "
-            f"of all runs: W_PEAK = {chosen} ({at_bound}/{len(rows)} runs).",
+            f"of all runs: W_PEAK = {chosen} ({total_at_bound}/{chosen_total} runs).",
         ]
     (results_dir / "sweep_summary.md").write_text(
         "\n".join(lines), encoding="utf-8"
