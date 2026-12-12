@@ -11,9 +11,9 @@ from pathlib import Path
 from src import plots
 from src.optimization import config, evaluator, ga, memetic
 
-RESULTS_DIR = Path("results")
+RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 ALGORITHMS = {"GA": ga.run_ga, "MA": memetic.run_memetic}
-DISCUSSION_BUDGETS = (100, 250, 1000)
+DISCUSSION_BUDGETS = (250, 500, 1000)
 TOL = 1e-9
 BOTH = ("GA", "MA")
 
@@ -113,6 +113,7 @@ def _run_one(algorithm, seed, budget, params=None):
         "cost": result["cost"],
         "peak": result["peak"],
         "violations": result["violations"],
+        "execution_time": out["execution_time"],
     }
 
 
@@ -184,6 +185,7 @@ def run_convergence(seeds=None, budget=None, results_dir=RESULTS_DIR):
                     "cost": result["cost"],
                     "peak": result["peak"],
                     "violations": result["violations"],
+                    "execution_time": out["execution_time"],
                 }
             )
             for entry in out["history"]:
@@ -221,6 +223,10 @@ def run_convergence(seeds=None, budget=None, results_dir=RESULTS_DIR):
         plots.profile_figure(_profile_rows(best_chromosome)),
         results_dir / "profiles_tou.png",
     )
+    plots.save_figure(
+        plots.savings_figure([evaluator.savings(best_chromosome)]),
+        results_dir / "savings_summary.png",
+    )
     return final_rows, best_chromosome
 
 
@@ -233,8 +239,8 @@ def _application_lines(final_rows, best_chromosome, budget):
         f"evaluations. Objective = cost + {config.W_PEAK:g} * peak + "
         f"{config.W_PENALTY:g} * violations; lower is better.",
         "",
-        "| Algorithm | Mean objective ± std | Best | Worst | Mean cost | Mean peak | Mean violations |",
-        "|---|---|---|---|---|---|---|",
+        "| Algorithm | Mean objective ± std | Best | Worst | Mean cost | Mean peak | Mean violations | Mean time (s) |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     by_seed = {}
     for algorithm in ALGORITHMS:
@@ -246,7 +252,8 @@ def _application_lines(final_rows, best_chromosome, budget):
             f"{min(objectives):.4f} | {max(objectives):.4f} | "
             f"{statistics.mean(r['cost'] for r in sel):.4f} | "
             f"{statistics.mean(r['peak'] for r in sel):.4f} | "
-            f"{statistics.mean(r['violations'] for r in sel):.3f} |"
+            f"{statistics.mean(r['violations'] for r in sel):.3f} | "
+            f"{statistics.mean(r['execution_time'] for r in sel):.4f} |"
         )
     diffs = [by_seed["MA"][s] - by_seed["GA"][s] for s in by_seed["GA"]]
     better = sum(d < -TOL for d in diffs)
@@ -274,16 +281,24 @@ def _application_lines(final_rows, best_chromosome, budget):
         "",
         "![Load profiles](profiles_tou.png)",
         "",
+        "![Savings summary](savings_summary.png)",
+        "",
     ]
     return lines
 
 
 def _stats(rows, factor, panel):
     groups = {}
+    times = {}
     for row in rows:
         if row["experiment"] == factor and row["panel"] == panel:
-            groups.setdefault((row["setting"], row["budget"]), []).append(row["objective"])
-    return {key: (statistics.mean(v), _std(v)) for key, v in groups.items()}
+            key = (row["setting"], row["budget"])
+            groups.setdefault(key, []).append(row["objective"])
+            times.setdefault(key, []).append(row.get("execution_time", 0.0))
+    return (
+        {key: (statistics.mean(v), _std(v)) for key, v in groups.items()},
+        {key: statistics.mean(v) for key, v in times.items()},
+    )
 
 
 def _compare(stats, labels, default, budget):
@@ -311,31 +326,36 @@ def _discussion_lines(rows):
         "",
         f"### Summary at budget {top}",
         "",
-        "| Factor | Algorithm | Default | Best setting | Improvement over default | Clear? |",
-        "|---|---|---|---|---|---|",
+        f"| Factor | Algorithm | Default | Best setting | Improvement over default | Clear? | Mean time @{top} (s) |",
+        "|---|---|---|---|---|---|---|",
     ]
     sections = []
     for factor, (title, default, settings, panels) in FACTORS.items():
         labels = [label for label, _ in settings]
         sections += [f"### {title}", "", f"![{title}](discussion_{factor}.png)", ""]
         for panel in panels:
-            stats = _stats(rows, factor, panel)
+            stats, times = _stats(rows, factor, panel)
             best, gain, clear = _compare(stats, labels, default, top)
+            best_time = times[(best, top)]
             if best == default:
                 verdict = f"the default ({default}) is the best setting"
-                lines.append(f"| {title} | {panel} | {default} | {best} | - | - |")
+                lines.append(
+                    f"| {title} | {panel} | {default} | {best} | - | - | {best_time:.4f} |"
+                )
             else:
                 spread = "a clear difference" if clear else "within the seed-to-seed spread"
                 verdict = f"{best} is best, {gain:.1f}% lower than {default} ({spread})"
                 lines.append(
                     f"| {title} | {panel} | {default} | {best} | {gain:.1f}% | "
-                    f"{'yes' if clear else 'no'} |"
+                    f"{'yes' if clear else 'no'} | {best_time:.4f} |"
                 )
             sections += [
                 f"**{panel}**: at budget {top}, {verdict}.",
                 "",
-                "| Setting | " + " | ".join(f"Budget {b}" for b in budgets) + " |",
-                "|---|" + "---|" * len(budgets),
+                "| Setting | "
+                + " | ".join(f"Budget {b}" for b in budgets)
+                + f" | Mean time @{top} (s) |",
+                "|---|" + "---|" * (len(budgets) + 1),
             ]
             best_at = {b: min(labels, key=lambda l: stats[(l, b)][0]) for b in budgets}
             for label in labels:
@@ -344,6 +364,7 @@ def _discussion_lines(rows):
                     mean, std = stats[(label, b)]
                     text = f"{mean:.4f} ± {std:.4f}"
                     cells.append(f"**{text}**" if best_at[b] == label else text)
+                cells.append(f"{times[(label, top)]:.4f}")
                 name = f"{label} (default)" if label == default else label
                 sections.append(f"| {name} | " + " | ".join(cells) + " |")
             sections.append("")
@@ -351,12 +372,20 @@ def _discussion_lines(rows):
 
 
 def _write_analysis(final_rows, best_chromosome, discussion_rows, budget, results_dir):
+    n_seeds = len({row["seed"] for row in final_rows})
+    budgets = sorted({row["budget"] for row in discussion_rows})
     lines = [
         "# Analysis of results",
         "",
         "Genetic algorithm (GA) versus memetic algorithm (MA: the GA plus hill "
         "climbing) on the smart-grid scheduling problem. Regenerate with "
-        "`python -m src.experiments all`.",
+        "`python3 -m src.experiments all`.",
+        "",
+        f"Configuration: {n_seeds} seeds (`0..{n_seeds - 1}`), "
+        f"convergence budget `{budget}`, discussion budgets `{budgets}`, "
+        f"population size `{config.POPULATION_SIZE}`, local search top-k `{config.LOCAL_SEARCH_TOP_K}`, "
+        f"max shift `{config.LOCAL_SEARCH_MAX_SHIFT}`, max evals/call `{config.LOCAL_SEARCH_MAX_EVALS}`, "
+        f"LS budget fraction `{config.LOCAL_SEARCH_BUDGET_FRACTION}`.",
         "",
     ]
     lines += _application_lines(final_rows, best_chromosome, budget)

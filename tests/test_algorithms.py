@@ -109,12 +109,12 @@ def test_ga_rejects_invalid_settings():
 
 def test_memetic_golden_run_and_instrumentation():
     out = memetic.run_memetic(3, budget=120, record_history=True)
-    assert out["best_chromosome"] == [13, 12, 9, 11, 10, 12, 14, 15, 5]
-    assert out["best_result"]["objective"] == pytest.approx(79.616)
+    assert out["best_chromosome"] == [12, 12, 10, 12, 11, 13, 14, 15, 5]
+    assert out["best_result"]["objective"] == pytest.approx(81.192)
     assert out["best_result"]["feasible"] is True
     assert out["evaluations_used"] == 120
     assert out["ls_calls"] == 1
-    assert out["ls_evaluations"] == 70
+    assert out["ls_evaluations"] == 48
     assert out["ls_skips"] == 0
     assert len(out["trace"]) == 120
     assert sum(
@@ -127,11 +127,34 @@ def test_memetic_golden_run_and_instrumentation():
 
 
 def test_memetic_polishes_first_unpolished_individuals():
-    out = memetic.run_memetic(0, budget=500, LOCAL_SEARCH_TOP_K=2)
-    assert out["ls_calls"] == 4
-    assert out["ls_evaluations"] == 402
-    assert out["ls_skips"] == 5
+    out = memetic.run_memetic(0, budget=500, LOCAL_SEARCH_TOP_K=2, record_history=True)
+    assert out["ls_calls"] == 3
+    assert out["ls_evaluations"] == 200
+    assert out["ls_skips"] == 0
     assert 0 < out["ls_evaluations"] < out["evaluations_used"]
+    assert len(out["history"]) - 1 > 2
+
+
+def test_ga_and_ma_equal_conditions_and_convergence_generations():
+    budget = config.CONVERGENCE_BUDGET
+    ga_out = ga.run_ga(0, budget=budget, record_history=True)
+    ma_out = memetic.run_memetic(0, budget=budget, record_history=True)
+    assert ga_out["initial_best_objective"] == pytest.approx(
+        ma_out["initial_best_objective"]
+    )
+    assert ga_out["evaluations_used"] == budget
+    assert ma_out["evaluations_used"] == budget
+    assert len(ma_out["history"]) - 1 > 2
+    assert len(ga_out["history"]) - 1 > 2
+
+
+def test_execution_time_recorded_for_ga_and_ma():
+    ga_out = ga.run_ga(0, budget=100)
+    ma_out = memetic.run_memetic(0, budget=100)
+    assert isinstance(ga_out["execution_time"], float)
+    assert isinstance(ma_out["execution_time"], float)
+    assert ga_out["execution_time"] >= 0.0
+    assert ma_out["execution_time"] >= 0.0
 
 
 def test_memetic_group_shift_flag_is_used(monkeypatch):
@@ -187,6 +210,12 @@ def test_memetic_rejects_invalid_settings():
     with pytest.raises(ValueError):
         memetic.run_memetic(0, budget=10, LOCAL_SEARCH_MAX_SHIFT=0)
     with pytest.raises(ValueError):
+        memetic.run_memetic(0, budget=10, LOCAL_SEARCH_MAX_EVALS=0)
+    with pytest.raises(ValueError):
+        memetic.run_memetic(0, budget=10, LOCAL_SEARCH_BUDGET_FRACTION=0.0)
+    with pytest.raises(ValueError):
+        memetic.run_memetic(0, budget=10, LOCAL_SEARCH_BUDGET_FRACTION=1.5)
+    with pytest.raises(ValueError):
         memetic.run_memetic(0, budget=60, SURVIVOR_SELECTION="missing")
 
 
@@ -198,6 +227,7 @@ def _snapshot():
         "n_genes": config.N_GENES,
         "search_space": config.SEARCH_SPACE_SIZE,
         "w_peak": config.W_PEAK,
+        "w_penalty": config.W_PENALTY,
     }
 
 
@@ -208,6 +238,7 @@ def _assert_unchanged(snapshot):
     assert config.N_GENES == snapshot["n_genes"]
     assert config.SEARCH_SPACE_SIZE == snapshot["search_space"]
     assert config.W_PEAK == snapshot["w_peak"]
+    assert config.W_PENALTY == snapshot["w_penalty"]
 
 
 def test_overrides_restore_every_field():

@@ -1,4 +1,4 @@
-"""GUI compute logic, table validation, and plots from saved CSVs."""
+"""GUI compute logic, table validation, and plots from in-memory rows."""
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -107,6 +107,7 @@ def test_compute_schedule_ga_metrics():
     )
     assert item["metrics"]["optimized_cost"] == pytest.approx(result["cost"])
     assert item["metrics"]["optimized_peak"] == pytest.approx(result["peak"])
+    assert item["metrics"]["execution_time"] >= 0.0
 
 
 def test_compute_schedule_compare_and_w_peak_override():
@@ -144,6 +145,32 @@ def test_compute_schedule_rejects_bad_inputs():
     bad.loc[bad["name"] == "ev_charger", "power_kw"] = -1.0
     with pytest.raises(ValueError, match="power"):
         compute_schedule(algorithm="GA", budget=10, appliances=bad)
+
+
+def test_penalty_dominance_holds_under_high_w_peak_and_power():
+    table = DEFAULT_APPLIANCES.copy()
+    table.loc[table["name"] == "ev_charger", "power_kw"] = 50.0
+    before_penalty = config.W_PENALTY
+    output = compute_schedule(
+        algorithm="GA",
+        budget=60,
+        seed=0,
+        w_peak=100.0,
+        appliances=table,
+    )
+    assert config.W_PENALTY == before_penalty
+    assert output["algorithms"]["GA"]["metrics"]["baseline_cost"] > 0.0
+    from src.optimization.overrides import overrides
+
+    with overrides(w_peak=100.0, appliance_params={"ev_charger": {"power_kw": 50.0}}):
+        feasible_sched = [8, 14, 10, 11, 12, 13, 5, 6, 7]
+        feasible_res = evaluator.evaluate(feasible_sched)
+        violated_sched = list(feasible_sched)
+        violated_sched[0] = 0  # window violation for washing_machine
+        violated_res = evaluator.evaluate(violated_sched)
+        assert violated_res["violations"] > 0
+        assert violated_res["objective"] > feasible_res["objective"]
+    assert config.W_PENALTY == before_penalty
 
 
 def test_profile_and_history_figures():
@@ -216,6 +243,7 @@ def test_experiments_write_figures_and_no_csvs(tmp_path):
         "convergence_ma.png",
         "convergence_compare.png",
         "profiles_tou.png",
+        "savings_summary.png",
     ):
         path = tmp_path / name
         assert path.exists() and path.stat().st_size > 0, name

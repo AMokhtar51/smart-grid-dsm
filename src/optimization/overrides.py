@@ -6,6 +6,7 @@ everything is restored in ``finally``.
 
 from contextlib import contextmanager
 from dataclasses import replace
+import math
 
 from src.optimization import config
 
@@ -31,6 +32,20 @@ def _adjust_baseline():
             config.BASELINE_START[name] = appliance.earliest_start
 
 
+def _safe_penalty_weight():
+    """Return at least default W_PENALTY, scaled above max possible feasible objective."""
+    max_energy = sum(
+        a.power_kw * a.duration_slots for a in config.APPLIANCES.values()
+    ) + sum(config.BASE_LOAD_KW)
+    max_peak = sum(a.power_kw for a in config.APPLIANCES.values()) + max(
+        config.BASE_LOAD_KW
+    )
+    if config.HOUSEHOLD_LIMIT_KW is not None:
+        max_peak = min(max_peak, config.HOUSEHOLD_LIMIT_KW)
+    max_feasible_obj = config.W_COST * max_energy * max(config.PRICES) + config.W_PEAK * max_peak
+    return max(1000.0, math.ceil(max_feasible_obj) + 100.0)
+
+
 def _refresh_derived():
     config.N_GENES = len(config.JOBS)
     size = 1
@@ -54,6 +69,7 @@ def overrides(w_peak=None, windows=None, appliance_params=None):
     old_n_genes = config.N_GENES
     old_search_space = config.SEARCH_SPACE_SIZE
     old_w_peak = config.W_PEAK
+    old_w_penalty = config.W_PENALTY
     try:
         rebuild = False
         for name, fields in (appliance_params or {}).items():
@@ -99,6 +115,7 @@ def overrides(w_peak=None, windows=None, appliance_params=None):
                         "W_PEAK override did not change the baseline objective"
                     )
             config.W_PEAK = new_w_peak
+        config.W_PENALTY = max(old_w_penalty, _safe_penalty_weight())
         yield
     finally:
         config.JOBS[:] = old_jobs
@@ -109,3 +126,4 @@ def overrides(w_peak=None, windows=None, appliance_params=None):
         config.N_GENES = old_n_genes
         config.SEARCH_SPACE_SIZE = old_search_space
         config.W_PEAK = old_w_peak
+        config.W_PENALTY = old_w_penalty

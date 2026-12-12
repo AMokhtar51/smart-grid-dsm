@@ -158,6 +158,7 @@ def compute_schedule(
                     "peak_savings_pct": savings["peak_savings_pct"],
                     "violations": result["violations"],
                     "feasible": result["feasible"],
+                    "execution_time": run["execution_time"],
                 },
                 "schedule": _schedule_frame(chromosome),
                 "profile": _profile_frame(baseline_chromosome, chromosome),
@@ -173,7 +174,7 @@ def compute_schedule(
 
 
 def _metrics_block(metrics):
-    columns = st.columns(4)
+    columns = st.columns(5)
     columns[0].metric(
         "Cost baseline",
         f"{metrics['baseline_cost']:.2f}",
@@ -191,6 +192,10 @@ def _metrics_block(metrics):
         "Peak optimised",
         f"{metrics['optimized_peak']:.2f} kW",
         delta=f"-{metrics['peak_savings_pct']:.1f}%",
+    )
+    columns[4].metric(
+        "Runtime",
+        f"{metrics['execution_time']:.4f} s",
     )
     st.caption(
         f"Violations: {metrics['violations']} | "

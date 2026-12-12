@@ -2,6 +2,7 @@
 
 import operator
 import random
+import time
 
 from src.optimization import config, evaluator
 from src.optimization.operators import (
@@ -20,6 +21,8 @@ _TUNABLES = _NAMES + (
     "EVALUATION_BUDGET",
     "LOCAL_SEARCH_TOP_K",
     "LOCAL_SEARCH_MAX_SHIFT",
+    "LOCAL_SEARCH_MAX_EVALS",
+    "LOCAL_SEARCH_BUDGET_FRACTION",
     "LOCAL_SEARCH_GROUP_SHIFT",
 )
 
@@ -146,6 +149,7 @@ def evolve(seed, budget, record_history, params, polish=None):
     for key in params:
         if key not in _TUNABLES:
             raise ValueError(f"unknown parameter: {key!r}")
+    start_time = time.perf_counter()
     rng = random.Random(seed)
     evaluator.reset_eval_count()
 
@@ -237,6 +241,7 @@ def evolve(seed, budget, record_history, params, polish=None):
         "best_result": best["result"],
         "evaluations_used": evaluator.eval_count(),
         "initial_best_objective": initial_best,
+        "execution_time": time.perf_counter() - start_time,
     }
     if record_history:
         out["history"] = history
