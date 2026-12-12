@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import pandas as pd
 import streamlit as st
 
@@ -15,9 +17,6 @@ from src.optimization.operators import (
     SURVIVOR_SELECTIONS,
 )
 from src.optimization.overrides import overrides
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
 
 DEFAULT_APPLIANCES = pd.DataFrame(
     [
@@ -79,12 +78,12 @@ def _appliance_overrides(table):
     return overrides_map
 
 
-def _profile_frame(baseline_chromosome, optimized_chromosome, scenario):
+def _profile_frame(baseline_chromosome, optimized_chromosome):
     baseline_loads = evaluator.appliance_loads(baseline_chromosome)
     optimized_loads = evaluator.appliance_loads(optimized_chromosome)
-    baseline_net = evaluator.net_profile(baseline_chromosome, scenario=scenario)
-    optimized_net = evaluator.net_profile(optimized_chromosome, scenario=scenario)
-    prices = config.PRICE_SCENARIOS[scenario]
+    baseline_net = evaluator.net_profile(baseline_chromosome)
+    optimized_net = evaluator.net_profile(optimized_chromosome)
+    prices = config.PRICES
     rows = []
     for slot in range(config.SLOTS_PER_DAY):
         row = {
@@ -116,7 +115,6 @@ def _schedule_frame(chromosome):
 
 
 def compute_schedule(
-    scenario="tou",
     algorithm="GA",
     budget=1000,
     seed=0,
@@ -134,7 +132,6 @@ def compute_schedule(
 
     with overrides(
         w_peak=w_peak,
-        scenario=scenario,
         appliance_params=_appliance_overrides(appliances),
     ):
         effective_w_peak = config.W_PEAK
@@ -148,7 +145,7 @@ def compute_schedule(
             run = runner(seed, budget=budget, record_history=True, **params)
             chromosome = run["best_chromosome"]
             result = run["best_result"]
-            savings = evaluator.savings(chromosome, scenario=scenario)
+            savings = evaluator.savings(chromosome)
             outputs[name] = {
                 "result": result,
                 "chromosome": list(chromosome),
@@ -163,14 +160,11 @@ def compute_schedule(
                     "feasible": result["feasible"],
                 },
                 "schedule": _schedule_frame(chromosome),
-                "profile": _profile_frame(
-                    baseline_chromosome, chromosome, scenario
-                ),
+                "profile": _profile_frame(baseline_chromosome, chromosome),
                 "history": run["history"],
                 "evaluations": run["evaluations_used"],
             }
     return {
-        "scenario": scenario,
         "algorithm": algorithm,
         "seed": seed,
         "w_peak": effective_w_peak,
@@ -209,11 +203,10 @@ def main():
     st.title("Smart Grid Demand Side Management")
     st.caption(
         "GA / MA scheduling of four appliances over 24 hourly slots with "
-        "dynamic prices and solar generation."
+        "dynamic time-of-use (ToU) prices and solar generation."
     )
 
     st.sidebar.header("Inputs")
-    scenario = st.sidebar.selectbox("Price scenario", ["tou", "flat", "spiky"])
     algorithm = st.sidebar.radio("Algorithm", ["GA", "MA", "Compare"])
     budget = st.sidebar.number_input(
         "Evaluation budget", min_value=10, max_value=50000, value=1000, step=100
@@ -302,7 +295,6 @@ def main():
     }
     try:
         output = compute_schedule(
-            scenario=scenario,
             algorithm=algorithm,
             budget=int(budget),
             seed=int(seed),
@@ -325,7 +317,7 @@ def main():
             st.dataframe(item["schedule"], hide_index=True, use_container_width=True)
             st.caption(f"Evaluations used: {item['evaluations']}")
             st.pyplot(
-                plots.profile_figure(item["profile"], scenario),
+                plots.profile_figure(item["profile"]),
                 clear_figure=True,
             )
             st.pyplot(

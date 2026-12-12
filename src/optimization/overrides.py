@@ -18,12 +18,10 @@ _ALLOWED_APPLIANCE_FIELDS = {
 }
 
 
-def _baseline_objective(scenario):
+def _baseline_objective():
     from src.optimization import evaluator
 
-    return evaluator.evaluate(
-        evaluator.baseline_chromosome(), scenario=scenario
-    )["objective"]
+    return evaluator.evaluate(evaluator.baseline_chromosome())["objective"]
 
 
 def _adjust_baseline():
@@ -42,8 +40,8 @@ def _refresh_derived():
 
 
 @contextmanager
-def overrides(w_peak=None, windows=None, scenario=None, appliance_params=None):
-    """Temporarily override instance weights, windows, scenario or appliance fields.
+def overrides(w_peak=None, windows=None, appliance_params=None):
+    """Temporarily override instance weights, windows or appliance fields.
 
     ``windows`` maps an appliance name to ``(earliest_start, latest_end)``.
     ``appliance_params`` maps an appliance name to a dict of allowed fields.
@@ -56,7 +54,6 @@ def overrides(w_peak=None, windows=None, scenario=None, appliance_params=None):
     old_n_genes = config.N_GENES
     old_search_space = config.SEARCH_SPACE_SIZE
     old_w_peak = config.W_PEAK
-    old_scenario = config.OPTIMIZE_SCENARIO
     try:
         rebuild = False
         for name, fields in (appliance_params or {}).items():
@@ -91,16 +88,12 @@ def overrides(w_peak=None, windows=None, scenario=None, appliance_params=None):
                 job.update(replacement)
         _refresh_derived()
 
-        if scenario is not None:
-            if scenario not in config.PRICE_SCENARIOS:
-                raise ValueError(f"unknown price scenario: {scenario!r}")
-            config.OPTIMIZE_SCENARIO = scenario
         if w_peak is not None:
             new_w_peak = float(w_peak)
             if new_w_peak != old_w_peak:
-                before = _baseline_objective(config.OPTIMIZE_SCENARIO)
+                before = _baseline_objective()
                 config.W_PEAK = new_w_peak
-                after = _baseline_objective(config.OPTIMIZE_SCENARIO)
+                after = _baseline_objective()
                 if abs(after - before) < 1e-9:
                     raise ValueError(
                         "W_PEAK override did not change the baseline objective"
@@ -116,4 +109,3 @@ def overrides(w_peak=None, windows=None, scenario=None, appliance_params=None):
         config.N_GENES = old_n_genes
         config.SEARCH_SPACE_SIZE = old_search_space
         config.W_PEAK = old_w_peak
-        config.OPTIMIZE_SCENARIO = old_scenario

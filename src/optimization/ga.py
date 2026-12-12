@@ -4,7 +4,12 @@ import operator
 import random
 
 from src.optimization import config, evaluator
-from src.optimization.operators import clamp, crossover_by_method, mutate_by_method
+from src.optimization.operators import (
+    SURVIVOR_SELECTIONS,
+    clamp,
+    crossover_by_method,
+    mutate_by_method,
+)
 
 
 def _to_int(value):
@@ -68,16 +73,58 @@ def _select_parent(evaluated_pop, tournament_size, rng, method):
     raise ValueError(f"unknown parent selection method: {method!r}")
 
 
-def _history_entry(generation, evaluated_pop, best_so_far):
+def _history_entry(generation, evaluated_pop, best_so_far, best_result=None):
     objectives = [result["objective"] for _, result in evaluated_pop]
-    return {
+    costs = [result["cost"] for _, result in evaluated_pop]
+    peaks = [result["peak"] for _, result in evaluated_pop]
+    entry = {
         "generation": generation,
         "best": min(objectives),
         "mean": sum(objectives) / len(objectives),
         "worst": max(objectives),
+        "best_cost": min(costs),
+        "mean_cost": sum(costs) / len(costs),
+        "best_peak": min(peaks),
+        "mean_peak": sum(peaks) / len(peaks),
         "best_so_far": best_so_far,
         "evaluations": evaluator.eval_count(),
     }
+    if best_result is not None:
+        entry["best_cost_so_far"] = best_result["cost"]
+        entry["best_peak_so_far"] = best_result["peak"]
+    return entry
+
+
+def _select_survivors(evaluated_pop, offspring, n_elites, method):
+    """Return the next generation for the chosen survivor strategy.
+
+    ``evaluated_pop`` is already sorted by objective.  ``generational`` keeps
+    the elites plus the offspring; ``mu_plus_lambda`` pools parents and
+    offspring; ``steady_state`` lets each offspring replace the worst
+    non-elite only if it is better, so good individuals are never displaced by
+    worse ones.
+    """
+    n_elites = min(n_elites, len(evaluated_pop))
+    if method == "generational":
+        elites = [(list(chrom), result) for chrom, result in evaluated_pop[:n_elites]]
+        return elites + offspring
+    if method == "mu_plus_lambda":
+        combined = evaluated_pop + offspring
+        combined.sort(key=lambda item: item[1]["objective"])
+        return [(list(chrom), result) for chrom, result in combined[: len(evaluated_pop)]]
+    if method == "steady_state":
+        survivors = [(list(chrom), result) for chrom, result in evaluated_pop]
+        for child, result in offspring:
+            if len(survivors) <= n_elites:
+                break
+            worst = max(
+                range(n_elites, len(survivors)),
+                key=lambda index: survivors[index][1]["objective"],
+            )
+            if result["objective"] < survivors[worst][1]["objective"]:
+                survivors[worst] = (list(child), result)
+        return survivors
+    raise ValueError(f"unknown survivor selection method: {method!r}")
 
 
 def run_ga(seed, budget=None, record_history=False, **params):
@@ -100,7 +147,6 @@ def run_ga(seed, budget=None, record_history=False, **params):
     crossover_method = _param(params, "CROSSOVER_METHOD")
     mutation_method = _param(params, "MUTATION_METHOD")
     survivor_selection = _param(params, "SURVIVOR_SELECTION")
-    scenario = _param(params, "OPTIMIZE_SCENARIO")
 
     if pop_size < 1:
         raise ValueError("POPULATION_SIZE must be at least 1")
@@ -110,7 +156,7 @@ def run_ga(seed, budget=None, record_history=False, **params):
         raise ValueError("TOURNAMENT_SIZE must be at least 1")
     if not 0 <= elitism < pop_size:
         raise ValueError("ELITISM must satisfy 0 <= ELITISM < POPULATION_SIZE")
-    if survivor_selection not in ("generational", "mu_plus_lambda"):
+    if survivor_selection not in SURVIVOR_SELECTIONS:
         raise ValueError(f"unknown survivor selection method: {survivor_selection!r}")
 
     bounds = [(job["earliest_start"], job["latest_start"]) for job in config.JOBS]
@@ -123,7 +169,7 @@ def run_ga(seed, budget=None, record_history=False, **params):
     for chromosome in initial_pop:
         if evaluator.eval_count() >= max_evals:
             break
-        result = evaluator.evaluate(chromosome, scenario=scenario)
+        result = evaluator.evaluate(chromosome)
         evaluated_pop.append((chromosome, result))
         if best_result is None or result["objective"] < best_result["objective"]:
             best_chrom = list(chromosome)
@@ -143,12 +189,13 @@ def run_ga(seed, budget=None, record_history=False, **params):
     history = []
     generation = 0
     if record_history:
-        history.append(_history_entry(generation, evaluated_pop, initial_best))
+        history.append(
+            _history_entry(generation, evaluated_pop, initial_best, best_result)
+        )
 
     while evaluator.eval_count() < max_evals:
         evaluated_pop.sort(key=lambda item: item[1]["objective"])
         n_elites = min(elitism, len(evaluated_pop))
-        elites = [(list(chrom), result) for chrom, result in evaluated_pop[:n_elites]]
         offspring = []
 
         while (
@@ -174,7 +221,7 @@ def run_ga(seed, budget=None, record_history=False, **params):
                     child, bounds, mutation_rate, rng, method=mutation_method
                 )
                 child = [_to_int(gene) for gene in clamp(child, bounds)]
-                result = evaluator.evaluate(child, scenario=scenario)
+                result = evaluator.evaluate(child)
                 offspring.append((child, result))
                 if result["objective"] < best_result["objective"]:
                     best_chrom = list(child)
@@ -187,17 +234,18 @@ def run_ga(seed, budget=None, record_history=False, **params):
                         }
                     )
 
-        if survivor_selection == "generational":
-            next_pop = elites + offspring
-        else:
-            combined = evaluated_pop + offspring
-            combined.sort(key=lambda item: item[1]["objective"])
-            next_pop = [(list(chrom), result) for chrom, result in combined[:pop_size]]
-        evaluated_pop = next_pop
+        evaluated_pop = _select_survivors(
+            evaluated_pop, offspring, n_elites, survivor_selection
+        )
         generation += 1
         if record_history:
             history.append(
-                _history_entry(generation, evaluated_pop, best_result["objective"])
+                _history_entry(
+                    generation,
+                    evaluated_pop,
+                    best_result["objective"],
+                    best_result,
+                )
             )
 
     out = {

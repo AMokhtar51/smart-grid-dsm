@@ -67,7 +67,7 @@ def test_appliance_table_conversion_and_validation():
 def test_profile_and_schedule_frames():
     baseline = evaluator.baseline_chromosome()
     optimized = [8, 14, 10, 11, 12, 13, 5, 6, 7]
-    profile = _profile_frame(baseline, optimized, "tou")
+    profile = _profile_frame(baseline, optimized)
     assert profile.shape == (24, 13)
     assert profile.loc[19, "baseline_net_kw"] == pytest.approx(9.869)
     assert profile.loc[10, "optimized_net_kw"] == pytest.approx(4.7)
@@ -90,10 +90,7 @@ def test_profile_and_schedule_frames():
 
 
 def test_compute_schedule_ga_metrics():
-    output = compute_schedule(
-        scenario="tou", algorithm="GA", budget=60, seed=0, w_peak=10.0
-    )
-    assert output["scenario"] == "tou"
+    output = compute_schedule(algorithm="GA", budget=60, seed=0, w_peak=10.0)
     assert output["w_peak"] == 10.0
     assert list(output["algorithms"]) == ["GA"]
     item = output["algorithms"]["GA"]
@@ -114,12 +111,12 @@ def test_compute_schedule_ga_metrics():
 
 def test_compute_schedule_compare_and_w_peak_override():
     output = compute_schedule(
-        scenario="flat", algorithm="Compare", budget=40, seed=0, w_peak=5.0
+        algorithm="Compare", budget=40, seed=0, w_peak=5.0
     )
     assert output["w_peak"] == 5.0
     assert list(output["algorithms"]) == ["GA", "MA"]
     for item in output["algorithms"].values():
-        assert item["metrics"]["baseline_cost"] == pytest.approx(40.832)
+        assert item["metrics"]["baseline_cost"] == pytest.approx(69.964)
         assert item["metrics"]["baseline_peak"] == pytest.approx(9.869)
         assert 0 < item["evaluations"] <= 40
         assert item["profile"].shape == (24, 13)
@@ -129,7 +126,6 @@ def test_compute_schedule_applies_appliance_table():
     table = DEFAULT_APPLIANCES.copy()
     table.loc[table["name"] == "ev_charger", "power_kw"] = 5.0
     output = compute_schedule(
-        scenario="tou",
         algorithm="GA",
         budget=40,
         seed=0,
@@ -153,8 +149,8 @@ def test_compute_schedule_rejects_bad_inputs():
 def test_profile_and_history_figures():
     baseline = evaluator.baseline_chromosome()
     optimized = [8, 14, 10, 11, 12, 13, 5, 6, 7]
-    profile = _profile_frame(baseline, optimized, "spiky")
-    figure = plots.profile_figure(profile, "spiky")
+    profile = _profile_frame(baseline, optimized)
+    figure = plots.profile_figure(profile)
     assert figure is not None
     plt.close(figure)
 
@@ -167,43 +163,78 @@ def test_profile_and_history_figures():
     plt.close(figure)
 
 
-def test_missing_csv_is_reported(tmp_path):
-    with pytest.raises(FileNotFoundError, match="run the matching"):
-        plots.convergence_generation_figure(tmp_path)
-    with pytest.raises(FileNotFoundError, match="run the matching"):
-        plots.tradeoff_figure(tmp_path)
+def test_plot_figures_accept_rows_directly():
+    generations = [
+        {"algorithm": "GA", "seed": 0, "generation": 0, "best_so_far": 100.0},
+        {"algorithm": "GA", "seed": 0, "generation": 1, "best_so_far": 90.0},
+    ]
+    figure = plots.convergence_generation_figure(generations, "GA")
+    assert figure is not None
+    plt.close(figure)
+
+    sweep = [
+        {"w_peak": 1, "algorithm": "GA", "cost": 20.0, "peak": 7.5},
+        {"w_peak": 10, "algorithm": "GA", "cost": 26.0, "peak": 4.8},
+    ]
+    figure = plots.tradeoff_figure(sweep)
+    assert figure is not None
+    plt.close(figure)
 
 
-def test_experiments_and_plots_regenerate_from_saved_csvs(tmp_path):
+def test_discussion_and_savings_figures():
+    discussion = [
+        {"experiment": "mutation", "setting": "a", "budget": 100, "objective": 90.0},
+        {"experiment": "mutation", "setting": "b", "budget": 100, "objective": 80.0},
+        {"experiment": "mutation", "setting": "a", "budget": 250, "objective": 80.0},
+        {"experiment": "mutation", "setting": "b", "budget": 250, "objective": 70.0},
+    ]
+    figure = plots.discussion_figure(discussion, "mutation")
+    assert figure is not None
+    plt.close(figure)
+
+    savings = [
+        {
+            "algorithm": "GA",
+            "seed": 0,
+            "baseline_cost": 69.964,
+            "optimized_cost": 24.869,
+            "cost_savings_pct": 64.45,
+            "baseline_peak": 9.869,
+            "optimized_peak": 4.7,
+            "peak_savings_pct": 52.38,
+        }
+    ]
+    figure = plots.savings_figure(savings)
+    assert figure is not None
+    plt.close(figure)
+
+
+def test_experiments_write_figures_and_no_csvs(tmp_path):
     experiments.run_sweep(seeds=[0], budget=20, results_dir=tmp_path)
     experiments.run_convergence(seeds=[0], budget=60, results_dir=tmp_path)
     for name in (
-        "sweep.csv",
-        "convergence_generations.csv",
-        "convergence_evaluations.csv",
-        "best_schedules.csv",
-        "profile_flat.csv",
-        "profile_tou.csv",
-        "profile_spiky.csv",
+        "tradeoff_cost_peak.png",
+        "convergence_ga.png",
+        "convergence_ma.png",
+        "convergence_compare.png",
+        "profiles_tou.png",
     ):
-        assert (tmp_path / name).exists(), name
+        path = tmp_path / name
+        assert path.exists() and path.stat().st_size > 0, name
+    assert not list(tmp_path.glob("*.csv"))
 
-    figures = plots.generate_all(tmp_path)
-    assert set(figures) == {
-        "GA",
-        "MA",
-        "compare",
-        "flat",
-        "tou",
-        "spiky",
-        "tradeoff",
+
+def test_discussion_writes_one_figure_per_factor(tmp_path):
+    experiments.run_discussion(seeds=[0], budgets=[20], results_dir=tmp_path)
+    expected = {
+        "discussion_parent_selection.png",
+        "discussion_crossover.png",
+        "discussion_mutation.png",
+        "discussion_mutation_rate.png",
+        "discussion_population_size.png",
+        "discussion_elitism.png",
+        "discussion_survivor_selection.png",
+        "discussion_local_search.png",
     }
-    for path in figures.values():
-        assert path.exists() and path.stat().st_size > 0
-    assert (tmp_path / "convergence_ga.png").exists()
-    assert (tmp_path / "convergence_ma.png").exists()
-    assert (tmp_path / "convergence_compare.png").exists()
-    assert (tmp_path / "profiles_flat.png").exists()
-    assert (tmp_path / "profiles_tou.png").exists()
-    assert (tmp_path / "profiles_spiky.png").exists()
-    assert (tmp_path / "tradeoff_cost_peak.png").exists()
+    assert {path.name for path in tmp_path.glob("discussion_*.png")} == expected
+    assert not list(tmp_path.glob("*.csv"))

@@ -107,7 +107,7 @@ MUTATION_METHODS = {
 }
 
 PARENT_SELECTIONS = ("tournament", "roulette", "rank")
-SURVIVOR_SELECTIONS = ("generational", "mu_plus_lambda")
+SURVIVOR_SELECTIONS = ("generational", "mu_plus_lambda", "steady_state")
 
 
 def crossover_by_method(parent1, parent2, crossover_rate, rng, method="one_point"):

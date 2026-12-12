@@ -1,38 +1,14 @@
 # Smart Grid Demand Side Management
 
-Schedule four home appliances over 24 hourly slots under flat, time-of-use, or
-spiky prices, with solar generation and a 10 kW household cap. Two algorithms
-are compared: a genetic algorithm (GA) and a memetic algorithm (MA, GA plus
-local search). Exhaustive enumeration is used only to validate a peak lower
-bound, not as a third optimiser.
+Schedule four home appliances over 24 hourly slots under time-of-use (ToU)
+prices, with solar generation, a base load and a 10 kW household cap.
+Two optimisers are compared: a genetic algorithm (GA) and a memetic algorithm
+(MA, GA plus local search). Exhaustive enumeration is used only to validate the
+4.7 kW peak lower bound, not as a third optimiser.
 
-## Quick start
-
-```sh
-python -m venv .venv
-# Linux/macOS
-source .venv/bin/activate
-# Windows
-.venv\Scripts\activate
-pip install -r requirements.txt
-python -m pytest
-```
-
-Run the experiment suite and regenerate every figure from saved CSVs:
-
-```sh
-python -m src.experiments benchmark
-python -m src.experiments discussion
-python -m src.experiments sweep
-python -m src.experiments convergence
-python -m src.plots
-```
-
-Launch the Streamlit interface:
-
-```sh
-streamlit run src/gui/app.py
-```
+The full write-up, literature review and references are in
+[`report/REPORT.md`](report/REPORT.md). Its schematic figures are checked in and
+can be regenerated with `python report/make_figures.py`.
 
 ## Instance
 
@@ -43,94 +19,34 @@ streamlit run src/gui/app.py
 | ev_charger | 7.0 | 4 | yes (1-slot chunks) | 00-20 | 16 |
 | water_heater | 2.0 | 3 | yes (1-slot chunks) | 05-22 | 18 |
 
-`latest_end` is exclusive. There are 9 genes and 102,190,400,000 possible
-start-time combinations. Washing-machine and dishwasher power/duration come
-from REFIT House 2 (Zenodo 5063428, CC BY 4.0; 350 and 487 cycles). The EV
-charger and water heater are not monitored in House 2, so their parameters are
-hand-set; interruptibility is hand-set for all four appliances. Solar and base
-load are illustrative hand-set profiles. Prices are in relative units per kWh.
+`latest_end` is exclusive. A chromosome is 9 start slots (one per job):
+`N_GENES = 9`, `SEARCH_SPACE_SIZE = 102,190,400,000`.
 
 ## Objective
 
-For each slot, net import is `max(0, appliance load + base load - solar)`.
-The objective is
+Net import per slot is `max(0, appliance load + base load - solar)`. The
+objective (lower is better) is
 
 ```text
 cost + 10.0 * peak + 1000.0 * violations
 ```
 
-Cost is `sum(net_import * price)` and peak is `max(net_import)`. Window
-breaches and same-appliance chunk overlaps are violations; overlapping power is
-counted once but the overlap itself is penalised. The household cap is 10 kW.
-`W_PEAK = 10.0` was chosen by a 30-seed sweep over `{1, 2, 5, 10}` at budget
-1000; no weight reached the 4.7 kW bound on a majority, so the fallback chose
-the weight with the most bound-reaching runs. The rule depends on peak
-achievement, not on which algorithm won. Full sweep table:
-`results/sweep_summary.md`.
+where `cost = sum(net_import * price)` and `peak = max(net_import)`. Window
+breaches and same-appliance chunk overlaps are violations; a household-cap
+breach (`net_import > 10 kW`) is also a violation. `W_PEAK = 10.0` was chosen by
+a 30-seed sweep over `{1, 2, 5, 10}`; see `results/analysis.md` and
+`results/tradeoff_cost_peak.png`.
 
-## Final results
+## Setup
 
-At `W_PEAK = 10`, 30 seeds, budget 5000. Best found is not a certified cost
-optimum; all 1080 benchmark runs were feasible.
-
-| scenario | baseline cost | best cost | best peak | best objective | cost saving | peak saving |
-|---|---|---|---|---|---|---|
-| flat | 40.832 | 24.669 | 4.7 kW | 71.669 | 39.58% | 52.38% |
-| tou | 69.964 | 24.869 | 4.7 kW | 71.869 | 64.45% | 52.38% |
-| spiky | 84.952 | 28.869 | 4.7 kW | 75.869 | 66.02% | 52.38% |
-
-All scenarios use the same baseline peak of 9.869 kW. The 4.7 kW peak is the
-minimum possible for this instance: EV-only exhaustive enumeration gives a
-4.7 kW lower bound, and feasible full-household schedules reach it.
-
-## GA versus MA
-
-At budget 5000, median objectives are identical for flat (71.716) and close for
-tou (72.316 GA, 71.869 MA) and spiky (76.116 GA, 75.869 MA). The number of runs
-at the 4.7 kW bound is 28/30 GA and 29/30 MA (flat), 22/30 and 24/30 (tou), and
-26/30 and 28/30 (spiky).
-
-Paired Wilcoxon comparisons with Holm correction show MA is significantly
-better at budget 100 in all scenarios and at budget 250 for flat, but there is
-no consistent advantage at budgets 1000-5000. At budget 5000 only flat remains
-significant after correction (Holm p = 0.005455); tou (0.1262) and spiky
-(0.06004) do not. MA's local search uses about 85-88% of the evaluation budget
-at budgets 500-5000, leaving little room for population evolution. Full
-corrected-p table: `docs/CONTRACT.md` and `results/benchmark_summary.md`.
-
-The MA local-search evidence is recorded descriptively for 30 seeds at budget
-2000 (tou): before the fix, median objective 72.516, 158 local-search calls,
-36.2% mean budget share; after, median objective 73.871, 351 calls, 85.2% mean
-share, with skip counters. The variants differ in more than one mechanism, so
-no p-value is claimed and performance did not improve. See
-`results/ma_before_after.md`.
-
-## Interruptions and limitations
-
-Interruptions are common: at `W_PEAK = 10`, 58/60 sweep runs contain one, EV is
-split in 41/60, and the water heater in 53/60. The earlier design-intent claim
-that a mid-range peak weight splits the EV charge is not supported. At the
-4.7 kW bound, 25/26 runs split the water heater but only 12/26 split the EV,
-and one bound-reaching schedule has no interruptions. The cost and peak
-weights trade off: some low-cost runs use 7.5 kW peaks, while the objective at
-`W_PEAK = 10` prefers 4.7 kW schedules.
-
-## Layout
-
-```text
-README.md, requirements.txt, pytest.ini, docs/CONTRACT.md
-config/pricing.json, data/appliances.json
-src/constraints.py
-src/optimization/{config,evaluator,operators,ga,memetic,overrides}.py
-src/experiments.py, src/plots.py, src/gui/app.py, src/data/collect.py
-tests/test_model.py, tests/test_algorithms.py, tests/test_app_logic.py
-results/  generated CSVs, summaries, and figures
+```sh
+python -m venv .venv
+# Linux/macOS
+source .venv/bin/activate
+# Windows
+.venv\Scripts\activate
+pip install -r requirements.txt
 ```
-
-`python -m src.data.collect --house 2` downloads the cleaned REFIT CSV and
-rebuilds `data/appliances.json`; it preserves the hand-set EV and water-heater
-fields and the hand-set interruptibility flags. Running the optimiser, GUI,
-tests, and plots does not need the download.
 
 ## Tests
 
@@ -138,7 +54,127 @@ tests, and plots does not need the download.
 python -m pytest
 ```
 
-There are 42 tests covering constraints, baseline and 4.7 kW goldens,
-violations, operators, deterministic GA/MA runs, local-search counters and
-group shifts, override restoration, exact signed-rank and Holm helpers,
-experiment output, GUI compute logic, and plot regeneration from saved CSVs.
+47 tests cover constraints, evaluator goldens, operators, deterministic GA/MA
+runs, local-search counters, override restoration, statistics helpers,
+experiment outputs, GUI compute logic and figure generation.
+
+## Run the experiments
+
+One command runs every experiment and writes every figure plus `analysis.md`
+(30 seeds by default; this is the slow path, roughly tens of minutes):
+
+```sh
+python -m src.experiments all
+```
+
+Individual stages, with optional seeds/budgets:
+
+```sh
+python -m src.experiments benchmark   # GA vs MA budget ladder -> savings_summary.png
+python -m src.experiments discussion  # one-factor-at-a-time plots
+python -m src.experiments sweep       # W_PEAK sweep and 4.7 kW lower bound
+python -m src.experiments convergence # convergence and profile plots
+```
+
+Every subcommand accepts `--seeds` (`0-29`, lists, or comma-separated values).
+
+## GUI
+
+```sh
+streamlit run src/gui/app.py
+```
+
+The GUI exposes the algorithm, budget, seed, peak weight, GA/MA
+parameters and an editable appliance table. It shows cost and peak metrics,
+the schedule with run/interruption labels, stacked before/after profiles,
+convergence charts and a GA-vs-MA compare mode.
+
+## Outputs
+
+Everything is written under `results/`, and no raw CSV files are stored:
+
+- `analysis.md` - file index plus the benchmark, savings, sweep and
+  one-factor tables.
+- `convergence_ga.png`, `convergence_ma.png` - best-so-far objective per
+  generation for each algorithm.
+- `convergence_compare.png` - GA versus MA on the shared evaluation budget.
+- `discussion_parent_selection.png`, `discussion_crossover.png`,
+  `discussion_mutation.png`, `discussion_mutation_rate.png`,
+  `discussion_population_size.png`, `discussion_elitism.png`,
+  `discussion_survivor_selection.png`, `discussion_local_search.png` - one
+  figure per factor.
+- `profiles_tou.png` - before/after household load under ToU pricing.
+- `savings_summary.png`, `tradeoff_cost_peak.png` - cost/peak savings and the
+  `W_PEAK` trade-off.
+
+The GUI recomputes any single run on demand. Batch figures and `analysis.md`
+are built from the same in-memory rows in one run, so no intermediate CSV is
+needed.
+
+## Key results
+
+Best found at `W_PEAK = 10`, budget 5000, 30 seeds (not a certified cost
+optimum; all benchmark runs were feasible). "Best" is the minimum-objective run,
+which trades cost against peak; lower-cost schedules with a higher peak also
+exist.
+
+| baseline cost | cost of best schedule | peak of best schedule | cost saving | peak saving |
+|---|---|---|---|---|
+| 69.964 | 24.869 | 4.7 kW | 64.45% | 52.38% |
+
+The 4.7 kW value is the minimum possible household peak for this instance: an
+EV-only exhaustive enumeration gives a 4.7 kW lower bound, and feasible
+full-household schedules reach it.
+
+GA and MA behave similarly at normal budgets. At budget 5000 the median
+objectives are 72.316/71.869 (GA/MA). MA is significantly better at budget 100,
+but not consistently better at budgets 1000-5000. Its local search consumes
+about 85% of the evaluation budget at budgets 500-5000.
+
+## Data and assumptions
+
+Washing-machine and dishwasher power/duration come from REFIT House 2 (Zenodo
+5063428, CC BY 4.0; 350 and 487 detected cycles). The EV charger and water
+heater are not monitored in House 2, so their parameters are hand-set;
+interruptibility is hand-set for all four appliances. Solar and base load are
+illustrative hand-set profiles. Prices are relative units per kWh from
+`config/pricing.json`.
+
+`python -m src.data.collect --house 2` downloads the cleaned REFIT CSV and
+rebuilds `data/appliances.json`, preserving the hand-set EV/water-heater fields
+and interruptibility flags. Running the optimiser, GUI, tests and plots does
+not need the download.
+
+## Layout
+
+```text
+├── README.md
+├── requirements.txt
+├── pytest.ini
+├── config/
+│   └── pricing.json
+├── data/
+│   └── appliances.json
+├── docs/
+│   └── CONTRACT.md
+├── results/                  # generated figures and analysis.md
+├── src/
+│   ├── constraints.py
+│   ├── experiments.py
+│   ├── plots.py
+│   ├── data/
+│   │   └── collect.py
+│   ├── gui/
+│   │   └── app.py
+│   └── optimization/
+│       ├── config.py
+│       ├── evaluator.py
+│       ├── operators.py
+│       ├── ga.py
+│       ├── memetic.py
+│       └── overrides.py
+└── tests/
+    ├── test_model.py
+    ├── test_algorithms.py
+    └── test_app_logic.py
+```

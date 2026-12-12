@@ -1,37 +1,22 @@
-"""One experiment runner: benchmark, discussion, sweep and convergence."""
+"""One experiment runner: benchmark, discussion, sweep and convergence.
+Usage:
+    python -m src.experiments all
+"""
 
 import argparse
-import csv
+import ast
 import itertools
-import math
 import statistics
 from pathlib import Path
 
+from src import plots
 from src.optimization import config, evaluator, ga, memetic
 from src.optimization.overrides import overrides
 
 RESULTS_DIR = Path("results")
-SCENARIOS = ("flat", "tou", "spiky")
-BUDGETS = (100, 250, 500, 1000, 2000, 5000)
-DISCUSSION_BUDGETS = (100, 250, 1000)
+BUDGETS = config.BENCHMARK_BUDGETS
+DISCUSSION_BUDGETS = config.DISCUSSION_BUDGETS
 TOL = 1e-9
-ROW_FIELDS = [
-    "scenario",
-    "budget",
-    "algorithm",
-    "seed",
-    "objective",
-    "cost",
-    "peak",
-    "violations",
-    "feasible",
-    "evaluations",
-    "ls_calls",
-    "ls_evaluations",
-    "interruptions_total",
-    "schedule",
-    "chromosome",
-]
 
 
 def _parse_ints(text):
@@ -69,15 +54,13 @@ def _schedule_text(chromosome):
     return "; ".join(chunks)
 
 
-def _run_one(algorithm, seed, budget, scenario, params=None):
+def _run_one(algorithm, seed, budget, params=None):
     params = dict(params or {})
     runner = ga.run_ga if algorithm == "GA" else memetic.run_memetic
-    with overrides(scenario=scenario):
-        out = runner(seed, budget=budget, **params)
+    out = runner(seed, budget=budget, **params)
     result = out["best_result"]
     interruptions = _interruptions(out["best_chromosome"])
     return {
-        "scenario": scenario,
         "budget": budget,
         "algorithm": algorithm,
         "seed": seed,
@@ -89,30 +72,12 @@ def _run_one(algorithm, seed, budget, scenario, params=None):
         "evaluations": out["evaluations_used"],
         "ls_calls": out.get("ls_calls", 0),
         "ls_evaluations": out.get("ls_evaluations", 0),
+        "ls_time": out.get("ls_time", 0.0),
         "interruptions_total": sum(interruptions.values()),
         "schedule": _schedule_text(out["best_chromosome"]),
         "chromosome": str(list(out["best_chromosome"])),
         "_interruptions": interruptions,
     }
-
-
-def _write_csv(path, rows, fields=ROW_FIELDS):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
-
-
-def _rounded_rows(rows):
-    out = []
-    for row in rows:
-        copied = dict(row)
-        for key in ("objective", "cost", "peak"):
-            copied[key] = round(copied[key], 9)
-        out.append(copied)
-    return out
 
 
 def _stats(values):
@@ -179,51 +144,43 @@ def holm_adjust(p_values):
 
 def _paired_rows(rows, first="GA", second="MA"):
     out = []
-    for scenario in SCENARIOS:
-        for budget in sorted({row["budget"] for row in rows}):
-            ga_rows = {
-                row["seed"]: row
-                for row in rows
-                if row["scenario"] == scenario
-                and row["budget"] == budget
-                and row["algorithm"] == first
+    for budget in sorted({row["budget"] for row in rows}):
+        ga_rows = {
+            row["seed"]: row
+            for row in rows
+            if row["budget"] == budget and row["algorithm"] == first
+        }
+        ma_rows = {
+            row["seed"]: row
+            for row in rows
+            if row["budget"] == budget and row["algorithm"] == second
+        }
+        seeds = sorted(set(ga_rows) & set(ma_rows))
+        if not seeds:
+            continue
+        ga_values = [ga_rows[seed]["objective"] for seed in seeds]
+        ma_values = [ma_rows[seed]["objective"] for seed in seeds]
+        differences = [b - a for a, b in zip(ga_values, ma_values)]
+        better = sum(1 for value in differences if value < -TOL)
+        worse = sum(1 for value in differences if value > TOL)
+        ties = len(differences) - better - worse
+        p_value = wilcoxon_signed_rank(ga_values, ma_values)
+        out.append(
+            {
+                "budget": budget,
+                "n": len(seeds),
+                "ma_better": better,
+                "tie": ties,
+                "ma_worse": worse,
+                "median_paired_difference": statistics.median(differences),
+                "p": p_value,
             }
-            ma_rows = {
-                row["seed"]: row
-                for row in rows
-                if row["scenario"] == scenario
-                and row["budget"] == budget
-                and row["algorithm"] == second
-            }
-            seeds = sorted(set(ga_rows) & set(ma_rows))
-            if not seeds:
-                continue
-            ga_values = [ga_rows[seed]["objective"] for seed in seeds]
-            ma_values = [ma_rows[seed]["objective"] for seed in seeds]
-            differences = [b - a for a, b in zip(ga_values, ma_values)]
-            better = sum(1 for value in differences if value < -TOL)
-            worse = sum(1 for value in differences if value > TOL)
-            ties = len(differences) - better - worse
-            p_value = wilcoxon_signed_rank(ga_values, ma_values)
-            out.append(
-                {
-                    "scenario": scenario,
-                    "budget": budget,
-                    "n": len(seeds),
-                    "ma_better": better,
-                    "tie": ties,
-                    "ma_worse": worse,
-                    "median_paired_difference": statistics.median(differences),
-                    "p": p_value,
-                }
-            )
-    for scenario in SCENARIOS:
-        block = [row for row in out if row["scenario"] == scenario]
-        for row, adjusted in zip(block, holm_adjust([row["p"] for row in block])):
-            row["p_holm"] = adjusted
-            row["label"] = "identical" if row["ma_better"] == row["ma_worse"] == 0 else (
-                "significant" if adjusted < 0.05 else "not significant"
-            )
+        )
+    for row, adjusted in zip(out, holm_adjust([row["p"] for row in out])):
+        row["p_holm"] = adjusted
+        row["label"] = "identical" if row["ma_better"] == row["ma_worse"] == 0 else (
+            "significant" if adjusted < 0.05 else "not significant"
+        )
     return out
 
 
@@ -269,7 +226,53 @@ def _ev_peak_lower_bound():
     return best
 
 
-def _benchmark_table(rows, scenario, best_known):
+def _savings_rows(rows):
+    """Baseline versus best-found cost/peak savings."""
+    if not rows:
+        return []
+    best = min(rows, key=lambda row: row["objective"])
+    chromosome = best["chromosome"]
+    if isinstance(chromosome, str):
+        chromosome = ast.literal_eval(chromosome)
+    saving = evaluator.savings(chromosome)
+    return [
+        {
+            "algorithm": best["algorithm"],
+            "seed": best["seed"],
+            "baseline_cost": saving["baseline_cost"],
+            "optimized_cost": saving["optimized_cost"],
+            "cost_savings_pct": saving["cost_savings_pct"],
+            "baseline_peak": saving["baseline_peak"],
+            "optimized_peak": saving["optimized_peak"],
+            "peak_savings_pct": saving["peak_savings_pct"],
+        }
+    ]
+
+
+def _savings_lines(savings_rows):
+    lines = [
+        "## Savings",
+        "",
+        "Baseline is the naive user schedule; best found is the minimum-objective "
+        "row. This is not a certified optimum.",
+        "",
+        "| Baseline cost | Best cost | Cost saving | "
+        "Baseline peak (kW) | Best peak (kW) | Peak saving |",
+        "|---|---|---|---|---|---|",
+    ]
+    for row in savings_rows:
+        lines.append(
+            f"| {row['baseline_cost']:.3f} | "
+            f"{row['optimized_cost']:.3f} | "
+            f"{row['cost_savings_pct']:.2f}% | "
+            f"{row['baseline_peak']:.3f} | {row['optimized_peak']:.3f} | "
+            f"{row['peak_savings_pct']:.2f}% |"
+        )
+    lines.append("")
+    return lines
+
+
+def _benchmark_table(rows, best_known):
     lines = [
         "| Budget | Algorithm | Seeds at best found | Median objective | Mean | Std | Best | Worst | Mean cost | Mean peak | Violations | Interruptions | LS calls |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
@@ -279,8 +282,7 @@ def _benchmark_table(rows, scenario, best_known):
             selected = [
                 row
                 for row in rows
-                if row["scenario"] == scenario
-                and row["budget"] == budget
+                if row["budget"] == budget
                 and row["algorithm"] == algorithm
             ]
             if not selected:
@@ -304,66 +306,59 @@ def _benchmark_table(rows, scenario, best_known):
     return lines
 
 
-def run_benchmark(seeds=None, budgets=None, results_dir=RESULTS_DIR):
-    seeds = list(config.SEEDS if seeds is None else seeds)
-    budgets = list(BUDGETS if budgets is None else budgets)
-    rows = []
-    for scenario in SCENARIOS:
-        for budget in budgets:
-            for seed in seeds:
-                rows.append(_run_one("GA", seed, budget, scenario))
-                rows.append(_run_one("MA", seed, budget, scenario))
-            print(f"benchmark {scenario} budget {budget}: done", flush=True)
-    results_dir = Path(results_dir)
-    _write_csv(results_dir / "runs.csv", _rounded_rows(rows))
-
-    best_known = {
-        scenario: min(
-            row["objective"] for row in rows if row["scenario"] == scenario
-        )
-        for scenario in SCENARIOS
-    }
-    paired = _paired_rows(rows)
+def _benchmark_lines(rows, best_known, paired):
+    seeds = sorted({row["seed"] for row in rows})
+    budgets = sorted({row["budget"] for row in rows})
     lines = [
-        "# GA vs MA benchmark",
+        "## GA vs MA benchmark",
         "",
         f"Seeds: {len(seeds)}. Budget ladder: {budgets}. "
         "Objective = cost + W_PEAK * peak + 1000 * violations; lower is better.",
         f"W_PEAK = {config.W_PEAK}. 'Best found' means the best objective seen in "
         "this run set; it is not a certified global optimum.",
         "",
+        f"Best found objective: {best_known:.4f}. "
+        "Cost and peak are reported separately below.",
+        "",
     ]
-    for scenario in SCENARIOS:
-        lines += [
-            f"## {scenario}",
-            "",
-            f"Best found objective: {best_known[scenario]:.4f}. "
-            "Cost and peak are reported separately below.",
-            "",
-        ]
-        lines += _benchmark_table(rows, scenario, best_known[scenario])
-        lines += [
-            "",
-            "| Budget | MA better | Tie | MA worse | Median MA-GA | Raw p | Holm p | Label |",
-            "|---|---|---|---|---|---|---|---|",
-        ]
-        for row in paired:
-            if row["scenario"] != scenario:
-                continue
-            lines.append(
-                f"| {row['budget']} | {row['ma_better']} | {row['tie']} | "
-                f"{row['ma_worse']} | {row['median_paired_difference']:.4f} | "
-                f"{row['p']:.4g} | {row['p_holm']:.4g} | {row['label']} |"
-            )
-        lines.append("")
+    lines += _benchmark_table(rows, best_known)
     lines += [
-        "Holm correction is applied within each scenario block across budgets. "
-        "An all-ties block is reported as p = 1 and label 'identical'.",
+        "",
+        "| Budget | MA better | Tie | MA worse | Median MA-GA | Raw p | Holm p | Label |",
+        "|---|---|---|---|---|---|---|---|",
     ]
-    (results_dir / "benchmark_summary.md").write_text(
-        "\n".join(lines), encoding="utf-8"
+    for row in paired:
+        lines.append(
+            f"| {row['budget']} | {row['ma_better']} | {row['tie']} | "
+            f"{row['ma_worse']} | {row['median_paired_difference']:.4f} | "
+            f"{row['p']:.4g} | {row['p_holm']:.4g} | {row['label']} |"
+        )
+    lines += [
+        "",
+        "Holm correction is applied across budgets. "
+        "An all-ties block is reported as p = 1 and label 'identical'.",
+        "",
+    ]
+    return lines
+
+
+def run_benchmark(seeds=None, budgets=None, results_dir=RESULTS_DIR):
+    seeds = list(config.SEEDS if seeds is None else seeds)
+    budgets = list(BUDGETS if budgets is None else budgets)
+    rows = []
+    for budget in budgets:
+        for seed in seeds:
+            rows.append(_run_one("GA", seed, budget))
+            rows.append(_run_one("MA", seed, budget))
+        print(f"benchmark budget {budget}: done", flush=True)
+
+    best_known = min(row["objective"] for row in rows)
+    results_dir = Path(results_dir)
+    plots.save_figure(
+        plots.savings_figure(_savings_rows(rows)),
+        results_dir / "savings_summary.png",
     )
-    print(f"benchmark wrote {results_dir / 'runs.csv'}")
+    print(f"benchmark wrote {results_dir / 'savings_summary.png'}")
     return rows, best_known
 
 
@@ -397,6 +392,14 @@ def _discussion_settings():
             ],
         ),
         (
+            "mutation_rate",
+            "0.1",
+            [
+                (str(rate), {"MUTATION_RATE": rate})
+                for rate in config.MUTATION_RATE_OPTIONS
+            ],
+        ),
+        (
             "population_size",
             "50",
             [
@@ -422,6 +425,7 @@ def _discussion_settings():
             [
                 ("generational", {"SURVIVOR_SELECTION": "generational"}),
                 ("mu_plus_lambda", {"SURVIVOR_SELECTION": "mu_plus_lambda"}),
+                ("steady_state", {"SURVIVOR_SELECTION": "steady_state"}),
             ],
         ),
         (
@@ -449,41 +453,23 @@ def _discussion_settings():
     ]
 
 
-def run_discussion(seeds=None, budgets=None, results_dir=RESULTS_DIR):
-    seeds = list(config.SEEDS if seeds is None else seeds)
-    budgets = list(DISCUSSION_BUDGETS if budgets is None else budgets)
-    results_dir = Path(results_dir)
-    all_rows = []
-    for name, default_label, settings in _discussion_settings():
-        for label, params in settings:
-            params = dict(params)
-            algorithm = params.pop("algorithm", "GA")
-            for budget in budgets:
-                for seed in seeds:
-                    row = _run_one(algorithm, seed, budget, "tou", params)
-                    row["experiment"] = name
-                    row["setting"] = label
-                    all_rows.append(row)
-            print(f"discussion {name} {label}: done", flush=True)
-
-    fields = ["experiment", "setting"] + ROW_FIELDS
-    _write_csv(results_dir / "discussion_runs.csv", _rounded_rows(all_rows), fields)
-
+def _discussion_lines(all_rows, budgets, n_seeds):
     lines = [
-        "# One-factor-at-a-time discussion experiments",
+        "## One-factor-at-a-time study",
         "",
-        f"Fixed instance and scenario: tou. Seeds: {len(seeds)}. "
-        f"Budgets: {budgets} (1000 is a sanity row). W_PEAK = {config.W_PEAK}.",
+        f"Fixed instance and pricing: ToU. Seeds: {n_seeds}. "
+        f"Budgets: {list(budgets)}. W_PEAK = {config.W_PEAK}.",
         "Each table changes one factor while all other parameters stay at the "
         "default. Holm correction is applied within each budget row of a table.",
         "",
     ]
     for name, default_label, settings in _discussion_settings():
         lines += [
-            f"## {name}",
+            f"### {name}",
             "",
-            "| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p |",
-            "|---|---|---|---|---|---|---|---|---|---|",
+            "| Budget | Setting | Median | Mean | Std | Best | Worst | "
+            "Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for budget in budgets:
             default_rows = {
@@ -509,94 +495,72 @@ def run_discussion(seeds=None, budgets=None, results_dir=RESULTS_DIR):
                 stats = _stats(values)
                 p_value = wilcoxon_signed_rank(baseline, values)
                 table_rows.append(
-                    (label, stats, statistics.median(differences), p_value)
+                    (
+                        label,
+                        stats,
+                        statistics.median(differences),
+                        p_value,
+                        statistics.mean(
+                            selected[seed]["ls_evaluations"] for seed in shared
+                        ),
+                        statistics.mean(
+                            selected[seed]["ls_time"] for seed in shared
+                        ),
+                    )
                 )
             adjusted = holm_adjust([row[3] for row in table_rows])
-            for (label, stats, median_diff, p_value), p_holm in zip(
-                table_rows, adjusted
-            ):
+            for (
+                label,
+                stats,
+                median_diff,
+                p_value,
+                mean_ls_evals,
+                mean_ls_time,
+            ), p_holm in zip(table_rows, adjusted):
                 lines.append(
                     f"| {budget} | {label} | {stats['median']:.4f} | "
                     f"{stats['mean']:.4f} | {stats['std']:.4f} | "
                     f"{stats['best']:.4f} | {stats['worst']:.4f} | "
-                    f"{median_diff:.4f} | {p_value:.4g} | {p_holm:.4g} |"
+                    f"{median_diff:.4f} | {p_value:.4g} | {p_holm:.4g} | "
+                    f"{mean_ls_evals:.1f} | {mean_ls_time:.4f} |"
                 )
         lines.append("")
-    (results_dir / "discussion_summary.md").write_text(
-        "\n".join(lines), encoding="utf-8"
-    )
-    print(f"discussion wrote {results_dir / 'discussion_runs.csv'}")
+    return lines
+
+
+def run_discussion(seeds=None, budgets=None, results_dir=RESULTS_DIR):
+    seeds = list(config.SEEDS if seeds is None else seeds)
+    budgets = list(DISCUSSION_BUDGETS if budgets is None else budgets)
+    results_dir = Path(results_dir)
+    all_rows = []
+    for name, default_label, settings in _discussion_settings():
+        for label, params in settings:
+            params = dict(params)
+            algorithm = params.pop("algorithm", "GA")
+            for budget in budgets:
+                for seed in seeds:
+                    row = _run_one(algorithm, seed, budget, params)
+                    row["experiment"] = name
+                    row["setting"] = label
+                    all_rows.append(row)
+            print(f"discussion {name} {label}: done", flush=True)
+
+    for name in dict.fromkeys(row["experiment"] for row in all_rows):
+        plots.save_figure(
+            plots.discussion_figure(all_rows, name),
+            results_dir / f"discussion_{name}.png",
+        )
+    print(f"discussion wrote {len(dict.fromkeys(row['experiment'] for row in all_rows))} figures")
     return all_rows
 
 
-def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
-    seeds = list(config.SEEDS if seeds is None else seeds)
-    results_dir = Path(results_dir)
-    rows = []
-    for w_peak in (1, 2, 5, 10):
-        for algorithm in ("GA", "MA"):
-            for seed in seeds:
-                with overrides(w_peak=w_peak):
-                    out = ga.run_ga(seed, budget=budget) if algorithm == "GA" else memetic.run_memetic(seed, budget=budget)
-                result = out["best_result"]
-                interruptions = _interruptions(out["best_chromosome"])
-                rows.append(
-                    {
-                        "w_peak": w_peak,
-                        "algorithm": algorithm,
-                        "seed": seed,
-                        "objective": result["objective"],
-                        "cost": result["cost"],
-                        "peak": result["peak"],
-                        "violations": result["violations"],
-                        "interruptions_total": sum(interruptions.values()),
-                        "interruptions_ev": interruptions.get("ev_charger", 0),
-                        "interruptions_water_heater": interruptions.get(
-                            "water_heater", 0
-                        ),
-                    }
-                )
-            print(f"sweep w_peak={w_peak} {algorithm}: done", flush=True)
-    _write_csv(
-        results_dir / "sweep.csv",
-        rows,
-        [
-            "w_peak",
-            "algorithm",
-            "seed",
-            "objective",
-            "cost",
-            "peak",
-            "violations",
-            "interruptions_total",
-            "interruptions_ev",
-            "interruptions_water_heater",
-        ],
-    )
-    bound = _ev_peak_lower_bound()
-    chosen = None
-    for w_peak in (1, 2, 5, 10):
-        selected = [row for row in rows if row["w_peak"] == w_peak]
-        reached = sum(1 for row in selected if row["peak"] <= bound + TOL)
-        if reached > len(selected) / 2:
-            chosen = w_peak
-            break
-    used_fallback = chosen is None
-    if used_fallback:
-        chosen = max(
-            (1, 2, 5, 10),
-            key=lambda w: sum(
-                1
-                for row in rows
-                if row["w_peak"] == w and row["peak"] <= bound + TOL
-            ),
-        )
+def _sweep_lines(rows, bound, chosen, used_fallback):
     total_at_bound = sum(
         1 for row in rows if row["w_peak"] == chosen and row["peak"] <= bound + TOL
     )
     chosen_total = sum(1 for row in rows if row["w_peak"] == chosen)
     lines = [
-        "# W_PEAK sweep",
+        "## W_PEAK sweep",
         "",
         f"EV-only minimum net peak by exhaustive enumeration: {bound:.4f} kW. "
         "This is a lower bound; all other appliances are ignored. It is "
@@ -605,7 +569,7 @@ def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
         "| W_PEAK | Algorithm | Runs at bound | Median cost | Median peak | Mean interruptions (EV) | Mean interruptions (WH) | Runs with any interruption |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    for w_peak in (1, 2, 5, 10):
+    for w_peak in config.SWEEP_W_PEAKS:
         for algorithm in ("GA", "MA"):
             selected = [
                 row
@@ -636,25 +600,76 @@ def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
             "Chosen rule: smallest W_PEAK reaching the bound on more than half "
             f"of all runs: W_PEAK = {chosen} ({total_at_bound}/{chosen_total} runs).",
         ]
-    (results_dir / "sweep_summary.md").write_text(
-        "\n".join(lines), encoding="utf-8"
+    lines.append("")
+    return lines
+
+
+def run_sweep(seeds=None, budget=1000, results_dir=RESULTS_DIR):
+    seeds = list(config.SEEDS if seeds is None else seeds)
+    results_dir = Path(results_dir)
+    rows = []
+    for w_peak in config.SWEEP_W_PEAKS:
+        for algorithm in ("GA", "MA"):
+            for seed in seeds:
+                with overrides(w_peak=w_peak):
+                    out = ga.run_ga(seed, budget=budget) if algorithm == "GA" else memetic.run_memetic(seed, budget=budget)
+                result = out["best_result"]
+                interruptions = _interruptions(out["best_chromosome"])
+                rows.append(
+                    {
+                        "w_peak": w_peak,
+                        "algorithm": algorithm,
+                        "seed": seed,
+                        "objective": result["objective"],
+                        "cost": result["cost"],
+                        "peak": result["peak"],
+                        "violations": result["violations"],
+                        "interruptions_total": sum(interruptions.values()),
+                        "interruptions_ev": interruptions.get("ev_charger", 0),
+                        "interruptions_water_heater": interruptions.get(
+                            "water_heater", 0
+                        ),
+                    }
+                )
+            print(f"sweep w_peak={w_peak} {algorithm}: done", flush=True)
+    bound = _ev_peak_lower_bound()
+    chosen = None
+    for w_peak in config.SWEEP_W_PEAKS:
+        selected = [row for row in rows if row["w_peak"] == w_peak]
+        reached = sum(1 for row in selected if row["peak"] <= bound + TOL)
+        if reached > len(selected) / 2:
+            chosen = w_peak
+            break
+    used_fallback = chosen is None
+    if used_fallback:
+        chosen = max(
+            config.SWEEP_W_PEAKS,
+            key=lambda w: sum(
+                1
+                for row in rows
+                if row["w_peak"] == w and row["peak"] <= bound + TOL
+            ),
+        )
+    plots.save_figure(
+        plots.tradeoff_figure(rows), results_dir / "tradeoff_cost_peak.png"
     )
-    (results_dir / "chosen_w_peak.txt").write_text(f"{chosen}\n", encoding="utf-8")
-    print(f"sweep wrote {results_dir / 'sweep.csv'}; chosen W_PEAK={chosen}")
-    return rows, bound, chosen
+    print(
+        f"sweep wrote {results_dir / 'tradeoff_cost_peak.png'}; "
+        f"chosen W_PEAK={chosen}"
+    )
+    return rows, bound, chosen, used_fallback
 
 
-def _profile_rows(chromosome, scenario):
+def _profile_rows(chromosome):
     baseline_chromosome = evaluator.baseline_chromosome()
     baseline_loads = evaluator.appliance_loads(baseline_chromosome)
     optimized_loads = evaluator.appliance_loads(chromosome)
-    baseline_net = evaluator.net_profile(baseline_chromosome, scenario=scenario)
-    optimized_net = evaluator.net_profile(chromosome, scenario=scenario)
-    prices = config.PRICE_SCENARIOS[scenario]
+    baseline_net = evaluator.net_profile(baseline_chromosome)
+    optimized_net = evaluator.net_profile(chromosome)
+    prices = config.PRICES
     rows = []
     for slot in range(config.SLOTS_PER_DAY):
         row = {
-            "scenario": scenario,
             "hour": slot,
             "price": prices[slot],
             "solar_kw": config.SOLAR_KW[slot],
@@ -674,17 +689,14 @@ def run_convergence(seeds=None, budget=2000, results_dir=RESULTS_DIR):
     results_dir = Path(results_dir)
     generation_rows = []
     evaluation_rows = []
-    best_rows = []
     best_chromosomes = {}
 
     for algorithm, runner in (("GA", ga.run_ga), ("MA", memetic.run_memetic)):
         for seed in seeds:
-            with overrides(scenario="tou"):
-                out = runner(seed, budget=budget, record_history=True)
+            out = runner(seed, budget=budget, record_history=True)
             for entry in out["history"]:
                 generation_rows.append(
                     {
-                        "scenario": "tou",
                         "algorithm": algorithm,
                         "seed": seed,
                         "generation": entry["generation"],
@@ -692,149 +704,124 @@ def run_convergence(seeds=None, budget=2000, results_dir=RESULTS_DIR):
                         "population_best": entry["best"],
                         "population_mean": entry["mean"],
                         "population_worst": entry["worst"],
+                        "best_cost_so_far": entry.get("best_cost_so_far"),
+                        "best_peak_so_far": entry.get("best_peak_so_far"),
+                        "population_best_cost": entry.get("best_cost"),
+                        "population_mean_cost": entry.get("mean_cost"),
+                        "population_best_peak": entry.get("best_peak"),
+                        "population_mean_peak": entry.get("mean_peak"),
+                        "local_search_evaluations": entry.get(
+                            "local_search_evaluations", 0
+                        ),
                         "evaluations": entry["evaluations"],
                     }
                 )
             for entry in out["trace"]:
                 evaluation_rows.append(
                     {
-                        "scenario": "tou",
                         "algorithm": algorithm,
                         "seed": seed,
                         "evaluation": entry["evaluation"],
                         "best_so_far": entry["best_so_far"],
                     }
                 )
-            best_rows.append(
-                {
-                    "scenario": "tou",
-                    "algorithm": algorithm,
-                    "seed": seed,
-                    "objective": out["best_result"]["objective"],
-                    "cost": out["best_result"]["cost"],
-                    "peak": out["best_result"]["peak"],
-                    "violations": out["best_result"]["violations"],
-                    "chromosome": str(out["best_chromosome"]),
-                    "schedule": _schedule_text(out["best_chromosome"]),
-                }
-            )
-            best_chromosomes[("tou", algorithm)] = (
-                out["best_result"]["objective"],
-                out["best_chromosome"],
-            )
-        print(f"convergence tou {algorithm}: done", flush=True)
-
-    # Representative best schedules for the other scenarios.
-    for scenario in ("flat", "spiky"):
-        for algorithm, runner in (("GA", ga.run_ga), ("MA", memetic.run_memetic)):
-            best = None
-            for seed in seeds:
-                with overrides(scenario=scenario):
-                    out = runner(seed, budget=budget)
-                if best is None or out["best_result"]["objective"] < best[0]:
-                    best = (
-                        out["best_result"]["objective"],
-                        out["best_chromosome"],
-                        seed,
-                        out["best_result"],
-                    )
-            best_rows.append(
-                {
-                    "scenario": scenario,
-                    "algorithm": algorithm,
-                    "seed": best[2],
-                    "objective": best[3]["objective"],
-                    "cost": best[3]["cost"],
-                    "peak": best[3]["peak"],
-                    "violations": best[3]["violations"],
-                    "chromosome": str(best[1]),
-                    "schedule": _schedule_text(best[1]),
-                }
-            )
-            best_chromosomes[(scenario, algorithm)] = (best[0], best[1])
-            print(f"convergence {scenario} {algorithm}: done", flush=True)
-
-    _write_csv(
-        results_dir / "convergence_generations.csv",
-        generation_rows,
-        [
-            "scenario",
-            "algorithm",
-            "seed",
-            "generation",
-            "best_so_far",
-            "population_best",
-            "population_mean",
-            "population_worst",
-            "evaluations",
-        ],
-    )
-    _write_csv(
-        results_dir / "convergence_evaluations.csv",
-        evaluation_rows,
-        ["scenario", "algorithm", "seed", "evaluation", "best_so_far"],
-    )
-    _write_csv(
-        results_dir / "best_schedules.csv",
-        best_rows,
-        [
-            "scenario",
-            "algorithm",
-            "seed",
-            "objective",
-            "cost",
-            "peak",
-            "violations",
-            "chromosome",
-            "schedule",
-        ],
-    )
-
-    for scenario in SCENARIOS:
-        candidates = [
-            (best_chromosomes[(scenario, algorithm)][0], algorithm,
-             best_chromosomes[(scenario, algorithm)][1])
-            for algorithm in ("GA", "MA")
-        ]
-        _, _, chromosome = min(candidates, key=lambda item: item[0])
-        profile_rows = _profile_rows(chromosome, scenario)
-        _write_csv(
-            results_dir / f"profile_{scenario}.csv",
-            profile_rows,
-            list(profile_rows[0].keys()),
-        )
-        schedule_rows = []
-        for algorithm in ("GA", "MA"):
-            for item in evaluator.appliance_runs(
-                best_chromosomes[(scenario, algorithm)][1]
+            previous = best_chromosomes.get(algorithm)
+            if previous is None or (
+                out["best_result"]["objective"] < previous[0]
             ):
-                schedule_rows.append(
-                    {
-                        "scenario": scenario,
-                        "algorithm": algorithm,
-                        "appliance": item["appliance"],
-                        "runs": ", ".join(
-                            f"{start:02d}-{end - 1:02d}"
-                            for start, end in item["runs"]
-                        ),
-                        "n_runs": len(item["runs"]),
-                        "interruptions": item["interruptions"],
-                    }
+                best_chromosomes[algorithm] = (
+                    out["best_result"]["objective"],
+                    out["best_chromosome"],
                 )
-        _write_csv(
-            results_dir / f"schedule_{scenario}.csv",
-            schedule_rows,
-            [
-                "scenario",
-                "algorithm",
-                "appliance",
-                "runs",
-                "n_runs",
-                "interruptions",
-            ],
+        print(f"convergence {algorithm}: done", flush=True)
+
+    for algorithm in ("GA", "MA"):
+        plots.save_figure(
+            plots.convergence_generation_figure(generation_rows, algorithm),
+            results_dir / f"convergence_{algorithm.lower()}.png",
         )
-    print(f"convergence wrote histories and schedules under {results_dir}")
-    return generation_rows, evaluation_rows, best_rows
+    plots.save_figure(
+        plots.convergence_comparison_figure(evaluation_rows),
+        results_dir / "convergence_compare.png",
+    )
+
+    candidates = [
+        (best_chromosomes[algorithm][0], algorithm, best_chromosomes[algorithm][1])
+        for algorithm in ("GA", "MA")
+    ]
+    _, _, chromosome = min(candidates, key=lambda item: item[0])
+    plots.save_figure(
+        plots.profile_figure(_profile_rows(chromosome)),
+        results_dir / "profiles_tou.png",
+    )
+    print(f"convergence wrote figures under {results_dir}")
+    return generation_rows, evaluation_rows
+
+
+def run_all(
+    seeds=None,
+    benchmark_budgets=None,
+    discussion_budgets=None,
+    sweep_budget=1000,
+    convergence_budget=config.CONVERGENCE_BUDGET,
+    results_dir=RESULTS_DIR,
+):
+    """Run every experiment, write the figures, and write analysis.md."""
+    seeds = list(config.SEEDS if seeds is None else seeds)
+    results_dir = Path(results_dir)
+    benchmark_rows, best_known = run_benchmark(
+        seeds, benchmark_budgets, results_dir
+    )
+    discussion_rows = run_discussion(seeds, discussion_budgets, results_dir)
+    sweep_rows, bound, chosen, used_fallback = run_sweep(
+        seeds, sweep_budget, results_dir
+    )
+    run_convergence(seeds, convergence_budget, results_dir)
+
+    n_seeds = len({row["seed"] for row in benchmark_rows})
+    discussion_budgets_used = sorted(
+        {row["budget"] for row in discussion_rows}
+    )
+    lines = [
+        "# Smart grid DSM analysis",
+        "",
+        "Generated from the in-memory experiment rows in one run; no raw CSV "
+        "files are stored. Figures sit next to this file. Regenerate with "
+        "`python -m src.experiments all`.",
+        "",
+        "## Files",
+        "",
+        "| File | Contents |",
+        "|---|---|",
+        "| `convergence_ga.png` | GA best-so-far objective per generation "
+        "(mean and min-max band across seeds). |",
+        "| `convergence_ma.png` | MA best-so-far objective per generation "
+        "(mean and min-max band across seeds). |",
+        "| `convergence_compare.png` | GA versus MA on the shared evaluation "
+        "budget. |",
+        "| `discussion_<factor>.png` | One-factor-at-a-time effect of parent "
+        "selection, crossover, mutation method/rate, population size, elitism, "
+        "survivor selection or local search. |",
+        "| `profiles_tou.png` | Baseline versus optimised household load "
+        "with solar and price overlaid. |",
+        "| `savings_summary.png` | Cost and peak before/after for the best "
+        "schedule. |",
+        "| `tradeoff_cost_peak.png` | Cost-versus-peak trade-off from the W_PEAK "
+        "sweep. |",
+        "",
+    ]
+    lines += _benchmark_lines(
+        benchmark_rows, best_known, _paired_rows(benchmark_rows)
+    )
+    lines += _savings_lines(_savings_rows(benchmark_rows))
+    lines += _sweep_lines(sweep_rows, bound, chosen, used_fallback)
+    lines += _discussion_lines(
+        discussion_rows, discussion_budgets_used, n_seeds
+    )
+    path = results_dir / "analysis.md"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"all experiments and figures written under {results_dir}")
+    return path
 
 
 def main(argv=None):
@@ -843,11 +830,15 @@ def main(argv=None):
 
     benchmark = sub.add_parser("benchmark", help="GA vs MA budget ladder")
     benchmark.add_argument("--seeds", default="0-29")
-    benchmark.add_argument("--budgets", default="100,250,500,1000,2000,5000")
+    benchmark.add_argument(
+        "--budgets", default=",".join(str(b) for b in config.BENCHMARK_BUDGETS)
+    )
 
     discussion = sub.add_parser("discussion", help="one-factor-at-a-time study")
     discussion.add_argument("--seeds", default="0-29")
-    discussion.add_argument("--budgets", default="100,250,1000")
+    discussion.add_argument(
+        "--budgets", default=",".join(str(b) for b in config.DISCUSSION_BUDGETS)
+    )
 
     sweep = sub.add_parser("sweep", help="W_PEAK sweep and EV peak bound")
     sweep.add_argument("--seeds", default="0-29")
@@ -855,7 +846,24 @@ def main(argv=None):
 
     convergence = sub.add_parser("convergence", help="GA/MA convergence histories")
     convergence.add_argument("--seeds", default="0-29")
-    convergence.add_argument("--budget", type=int, default=2000)
+    convergence.add_argument("--budget", type=int, default=config.CONVERGENCE_BUDGET)
+
+    everything = sub.add_parser(
+        "all", help="benchmark, discussion, sweep, convergence and plots"
+    )
+    everything.add_argument("--seeds", default="0-29")
+    everything.add_argument(
+        "--benchmark-budgets",
+        default=",".join(str(b) for b in config.BENCHMARK_BUDGETS),
+    )
+    everything.add_argument(
+        "--discussion-budgets",
+        default=",".join(str(b) for b in config.DISCUSSION_BUDGETS),
+    )
+    everything.add_argument("--sweep-budget", type=int, default=1000)
+    everything.add_argument(
+        "--convergence-budget", type=int, default=config.CONVERGENCE_BUDGET
+    )
 
     args = parser.parse_args(argv)
     if args.command == "benchmark":
@@ -866,6 +874,14 @@ def main(argv=None):
         run_sweep(_parse_ints(args.seeds), args.budget)
     elif args.command == "convergence":
         run_convergence(_parse_ints(args.seeds), args.budget)
+    elif args.command == "all":
+        run_all(
+            _parse_ints(args.seeds),
+            _parse_ints(args.benchmark_budgets),
+            _parse_ints(args.discussion_budgets),
+            args.sweep_budget,
+            args.convergence_budget,
+        )
 
 
 if __name__ == "__main__":

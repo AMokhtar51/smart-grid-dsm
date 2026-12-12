@@ -1,7 +1,5 @@
 """One optimisation instance: jobs, prices, solar/base load, weights, and GA/MA defaults."""
 
-import random
-
 from src.constraints import SLOTS_PER_DAY, load_appliances, load_pricing
 
 APPLIANCE_ORDER = ["washing_machine", "dishwasher", "ev_charger", "water_heater"]
@@ -68,14 +66,6 @@ for _job in JOBS:
 
 PRICES = load_pricing().price_vector()
 
-_FLAT = [1.0] * SLOTS_PER_DAY
-_SPIKY = list(PRICES)
-_RNG = random.Random(42)
-for _slot in _RNG.sample(range(SLOTS_PER_DAY), 4):
-    _SPIKY[_slot] = PRICES[_slot] * 3.0
-
-PRICE_SCENARIOS = {"flat": _FLAT, "tou": PRICES, "spiky": _SPIKY}
-
 SOLAR_BY_HOUR = {
     6: 0.3,
     7: 0.8,
@@ -113,13 +103,19 @@ PARENT_SELECTION = "tournament"
 CROSSOVER_METHOD = "one_point"
 MUTATION_METHOD = "random_reset"
 SURVIVOR_SELECTION = "generational"
-OPTIMIZE_SCENARIO = "tou"
 EVALUATION_BUDGET = 5000
 LOCAL_SEARCH_TOP_K = 2
 LOCAL_SEARCH_MAX_SHIFT = 3
 LOCAL_SEARCH_GROUP_SHIFT = True
 NUM_SEEDS = 30
 SEEDS = list(range(NUM_SEEDS))
+
+# Experiment grids.  Keep these here so every runner uses one source of truth.
+SWEEP_W_PEAKS = (1, 2, 5, 10)
+BENCHMARK_BUDGETS = (100, 250, 500, 1000, 2000, 5000)
+DISCUSSION_BUDGETS = (100, 250, 1000)
+CONVERGENCE_BUDGET = 2000
+MUTATION_RATE_OPTIONS = (0.01, 0.05, 0.1, 0.2, 0.4)
 
 
 def _validate():

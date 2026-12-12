@@ -1,6 +1,5 @@
 """GA/MA behaviour, local search, overrides, and experiment statistics."""
 
-import csv
 import random
 
 import pytest
@@ -83,7 +82,7 @@ def test_ga_is_deterministic_and_respects_budget():
     assert all(
         low <= gene <= high for gene, (low, high) in zip(chromosome, BOUNDS)
     )
-    recomputed = evaluator.evaluate(chromosome, scenario="tou")
+    recomputed = evaluator.evaluate(chromosome)
     assert recomputed["objective"] == pytest.approx(
         first["best_result"]["objective"]
     )
@@ -117,7 +116,7 @@ def test_memetic_golden_run_and_instrumentation():
     assert sum(
         entry["local_search_evaluations"] for entry in out["history"]
     ) == out["ls_evaluations"]
-    recomputed = evaluator.evaluate(out["best_chromosome"], scenario="tou")
+    recomputed = evaluator.evaluate(out["best_chromosome"])
     assert recomputed["objective"] == pytest.approx(
         out["best_result"]["objective"]
     )
@@ -168,9 +167,9 @@ def test_group_shift_candidates_preserve_gaps_and_bounds():
 def test_local_search_helper_improves_and_respects_budget():
     evaluator.reset_eval_count()
     start = evaluator.baseline_chromosome()
-    before = evaluator.evaluate(start, scenario="tou")["objective"]
+    before = evaluator.evaluate(start)["objective"]
     improved = memetic.local_search(start, budget=50)
-    after = evaluator.evaluate(improved, scenario="tou")["objective"]
+    after = evaluator.evaluate(improved)["objective"]
     assert evaluator.eval_count() <= 51
     assert after <= before
     assert all(low <= gene <= high for gene, (low, high) in zip(improved, BOUNDS))
@@ -195,7 +194,6 @@ def _snapshot():
         "n_genes": config.N_GENES,
         "search_space": config.SEARCH_SPACE_SIZE,
         "w_peak": config.W_PEAK,
-        "scenario": config.OPTIMIZE_SCENARIO,
     }
 
 
@@ -206,18 +204,15 @@ def _assert_unchanged(snapshot):
     assert config.N_GENES == snapshot["n_genes"]
     assert config.SEARCH_SPACE_SIZE == snapshot["search_space"]
     assert config.W_PEAK == snapshot["w_peak"]
-    assert config.OPTIMIZE_SCENARIO == snapshot["scenario"]
 
 
 def test_overrides_restore_every_field():
     snapshot = _snapshot()
     with overrides(
         w_peak=2.0,
-        scenario="flat",
         windows={"ev_charger": (2, 18)},
     ):
         assert config.W_PEAK == 2.0
-        assert config.OPTIMIZE_SCENARIO == "flat"
         assert config.APPLIANCES["ev_charger"].earliest_start == 2
         assert config.BASELINE_START["ev_charger"] == 2
         assert config.N_GENES == 9
@@ -263,10 +258,6 @@ def test_overrides_restore_after_errors():
         with overrides(w_peak="bad"):
             pass
     _assert_unchanged(snapshot)
-    with pytest.raises(ValueError, match="unknown price scenario"):
-        with overrides(scenario="missing"):
-            pass
-    _assert_unchanged(snapshot)
 
 
 def test_overrides_no_arguments_is_a_noop():
@@ -297,7 +288,6 @@ def test_holm_adjust_and_paired_labels():
             for algorithm in ("GA", "MA"):
                 rows.append(
                     {
-                        "scenario": "tou",
                         "budget": budget,
                         "seed": seed,
                         "algorithm": algorithm,
@@ -319,7 +309,6 @@ def test_holm_adjust_and_paired_labels():
         for algorithm, objective in (("GA", 10.0), ("MA", 8.0)):
             significant.append(
                 {
-                    "scenario": "tou",
                     "budget": 100,
                     "seed": seed,
                     "algorithm": algorithm,
@@ -338,44 +327,29 @@ def test_ev_peak_lower_bound_is_validation_only():
 
 
 def test_run_sweep_writes_evidence(tmp_path):
-    rows, bound, chosen = experiments.run_sweep(
+    rows, bound, chosen, used_fallback = experiments.run_sweep(
         seeds=[0], budget=30, results_dir=tmp_path
     )
     assert len(rows) == 8
     assert bound == pytest.approx(4.7)
     assert chosen in (1, 2, 5, 10)
+    assert isinstance(used_fallback, bool)
     assert {row["algorithm"] for row in rows} == {"GA", "MA"}
-    with open(tmp_path / "sweep.csv", newline="", encoding="utf-8") as handle:
-        kept = list(csv.DictReader(handle))
-    assert len(kept) == 8
-    assert "w_peak" in kept[0]
-    summary = (tmp_path / "sweep_summary.md").read_text(encoding="utf-8")
-    assert "EV-only minimum net peak" in summary
-    assert "Chosen rule" in summary
-    chosen_at_bound = sum(
-        1
-        for row in rows
-        if row["w_peak"] == chosen and row["peak"] <= bound + 1e-9
-    )
-    assert f"({chosen_at_bound}/2 runs)" in summary
-    assert (tmp_path / "chosen_w_peak.txt").read_text(encoding="utf-8").strip() == str(
-        chosen
-    )
+    figure = tmp_path / "tradeoff_cost_peak.png"
+    assert figure.exists() and figure.stat().st_size > 0
+    assert not list(tmp_path.glob("*.csv"))
 
 
 def test_run_benchmark_writes_evidence(tmp_path):
     rows, best_known = experiments.run_benchmark(
         seeds=[0], budgets=[30], results_dir=tmp_path
     )
-    assert len(rows) == 6
-    assert set(best_known) == {"flat", "tou", "spiky"}
-    with open(tmp_path / "runs.csv", newline="", encoding="utf-8") as handle:
-        kept = list(csv.DictReader(handle))
-    assert len(kept) == 6
-    assert {row["algorithm"] for row in kept} == {"GA", "MA"}
-    summary = (tmp_path / "benchmark_summary.md").read_text(encoding="utf-8")
-    assert "Holm" in summary
-    assert "identical" in summary
+    assert len(rows) == 2
+    assert best_known == pytest.approx(min(row["objective"] for row in rows))
+    assert {row["algorithm"] for row in rows} == {"GA", "MA"}
+    figure = tmp_path / "savings_summary.png"
+    assert figure.exists() and figure.stat().st_size > 0
+    assert not list(tmp_path.glob("*.csv"))
 
 
 def test_discussion_settings_have_defaults():
@@ -384,6 +358,7 @@ def test_discussion_settings_have_defaults():
         "parent_selection",
         "crossover",
         "mutation",
+        "mutation_rate",
         "population_size",
         "elitism",
         "survivor_selection",
@@ -395,3 +370,46 @@ def test_discussion_settings_have_defaults():
         for label, params in options:
             assert isinstance(label, str)
             assert isinstance(params, dict)
+    by_name = {name: (default, options) for name, default, options in settings}
+    assert dict(by_name["survivor_selection"][1])["steady_state"] == {
+        "SURVIVOR_SELECTION": "steady_state"
+    }
+    rate_labels = [label for label, _ in by_name["mutation_rate"][1]]
+    assert rate_labels == [str(rate) for rate in config.MUTATION_RATE_OPTIONS]
+
+
+def test_history_records_cost_and_peak():
+    out = ga.run_ga(1, budget=60, record_history=True)
+    for entry in out["history"]:
+        for key in (
+            "best_cost",
+            "mean_cost",
+            "best_peak",
+            "mean_peak",
+            "best_cost_so_far",
+            "best_peak_so_far",
+        ):
+            assert key in entry
+    assert out["history"][-1]["best_cost_so_far"] == pytest.approx(
+        out["best_result"]["cost"]
+    )
+    assert out["history"][-1]["best_peak_so_far"] == pytest.approx(
+        out["best_result"]["peak"]
+    )
+
+
+def test_steady_state_survivor_is_supported():
+    first = ga.run_ga(2, budget=80, SURVIVOR_SELECTION="steady_state")
+    second = ga.run_ga(2, budget=80, SURVIVOR_SELECTION="steady_state")
+    assert first["best_chromosome"] == second["best_chromosome"]
+    assert first["best_result"]["feasible"] is True
+    assert 0 < first["evaluations_used"] <= 80
+
+
+def test_memetic_reports_local_search_time():
+    out = memetic.run_memetic(3, budget=120, record_history=True)
+    assert "ls_time" in out
+    assert out["ls_time"] >= 0.0
+    assert out["ls_time"] == pytest.approx(
+        sum(entry["local_search_time"] for entry in out["history"]), abs=1e-6
+    )

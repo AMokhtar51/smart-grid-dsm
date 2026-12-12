@@ -104,10 +104,10 @@ def test_baseline_chromosome_and_profiles():
     assert evaluator.load_profile(chromosome) == pytest.approx(
         EXPECTED_BASELINE_LOAD
     )
-    assert evaluator.net_profile(chromosome, scenario="tou") == pytest.approx(
+    assert evaluator.net_profile(chromosome) == pytest.approx(
         EXPECTED_BASELINE_NET
     )
-    assert evaluator.baseline_net_profile(scenario="flat") == pytest.approx(
+    assert evaluator.baseline_net_profile() == pytest.approx(
         [max(0.0, load + 0.5 - solar) for load, solar in zip(
             EXPECTED_BASELINE_LOAD, config.SOLAR_KW
         )]
@@ -116,26 +116,24 @@ def test_baseline_chromosome_and_profiles():
 
 def test_baseline_cost_peak_goldens():
     chromosome = evaluator.baseline_chromosome()
-    expected = {"flat": 40.832, "tou": 69.964, "spiky": 84.952}
-    for scenario, cost in expected.items():
-        result = evaluator.evaluate(chromosome, scenario=scenario)
-        assert result["cost"] == pytest.approx(cost)
-        assert result["peak"] == pytest.approx(9.869)
-        assert result["violations"] == 0
-        assert result["feasible"] is True
-        assert result["objective"] == pytest.approx(cost + 10.0 * 9.869)
+    result = evaluator.evaluate(chromosome)
+    assert result["cost"] == pytest.approx(69.964)
+    assert result["peak"] == pytest.approx(9.869)
+    assert result["violations"] == 0
+    assert result["feasible"] is True
+    assert result["objective"] == pytest.approx(69.964 + 10.0 * 9.869)
 
 
 def test_ev_minimum_peak_schedule_golden():
     # WM 08-09, DW 14-15, EV 10-13, WH 05-07.
     chromosome = [8, 14, 10, 11, 12, 13, 5, 6, 7]
-    result = evaluator.evaluate(chromosome, scenario="tou")
+    result = evaluator.evaluate(chromosome)
     assert result["cost"] == pytest.approx(28.2)
     assert result["peak"] == pytest.approx(4.7)
     assert result["objective"] == pytest.approx(75.2)
     assert result["violations"] == 0
 
-    savings = evaluator.savings(chromosome, scenario="tou")
+    savings = evaluator.savings(chromosome)
     assert savings["baseline_cost"] == pytest.approx(69.964)
     assert savings["optimized_cost"] == pytest.approx(28.2)
     assert savings["cost_savings"] == pytest.approx(41.764)
@@ -153,7 +151,7 @@ def test_ev_minimum_peak_schedule_golden():
     ]
     assert [item["interruptions"] for item in runs] == [0, 0, 0, 0]
 
-    before_after = evaluator.before_after_profiles(chromosome, scenario="tou")
+    before_after = evaluator.before_after_profiles(chromosome)
     assert set(before_after) == {"baseline", "optimized"}
     assert before_after["baseline"] == pytest.approx(EXPECTED_BASELINE_NET)
     assert before_after["optimized"][10] == pytest.approx(4.7)
@@ -163,7 +161,7 @@ def test_overlap_counts_power_once_and_is_a_violation():
     chromosome = evaluator.baseline_chromosome()
     chromosome[2] = 10  # ev_charger_0
     chromosome[3] = 10  # ev_charger_1
-    result = evaluator.evaluate(chromosome, scenario="tou")
+    result = evaluator.evaluate(chromosome)
     assert result["load_profile"][10] == pytest.approx(7.0)
     assert result["net_import"][10] == pytest.approx(4.7)
     assert result["violations"] == 1
@@ -174,15 +172,15 @@ def test_overlap_counts_power_once_and_is_a_violation():
 def test_window_violations_and_non_integer_genes():
     early = evaluator.baseline_chromosome()
     early[0] = 6
-    assert evaluator.evaluate(early, scenario="tou")["violations"] == 2
+    assert evaluator.evaluate(early)["violations"] == 2
 
     late = evaluator.baseline_chromosome()
     late[0] = 21
-    assert evaluator.evaluate(late, scenario="tou")["violations"] == 1
+    assert evaluator.evaluate(late)["violations"] == 1
 
     fractional = evaluator.baseline_chromosome()
     fractional[0] = 18.5
-    result = evaluator.evaluate(fractional, scenario="tou")
+    result = evaluator.evaluate(fractional)
     assert result["violations"] == 2
     assert result["load_profile"][18] == pytest.approx(9.0)
     assert evaluator.appliance_runs(fractional)[0]["label"] == ""
@@ -214,8 +212,6 @@ def test_evaluator_rejects_bad_inputs():
         evaluator.evaluate(chromosome, prices=[-1.0] * 24)
     with pytest.raises(ValueError):
         evaluator.evaluate(chromosome, prices=["x"] * 24)
-    with pytest.raises(ValueError):
-        evaluator.evaluate(chromosome, scenario="missing")
 
 
 def test_solar_and_base_load_can_be_disabled():

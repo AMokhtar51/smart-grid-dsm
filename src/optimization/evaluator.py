@@ -96,7 +96,6 @@ def _violations(chromosome):
 def evaluate(
     chromosome,
     prices=None,
-    scenario=None,
     use_solar=None,
     use_base_load=None,
 ):
@@ -109,12 +108,7 @@ def evaluate(
     if len(chromosome) != config.N_GENES:
         raise ValueError(f"chromosome length {len(chromosome)} != {config.N_GENES}")
     if prices is None:
-        if scenario is not None:
-            if scenario not in config.PRICE_SCENARIOS:
-                raise ValueError(f"unknown price scenario: {scenario!r}")
-            prices = config.PRICE_SCENARIOS[scenario]
-        else:
-            prices = config.PRICES
+        prices = config.PRICES
     prices = list(prices)
     if len(prices) != config.SLOTS_PER_DAY:
         raise ValueError(f"prices length must be {config.SLOTS_PER_DAY}")
@@ -164,34 +158,34 @@ def evaluate(
     }
 
 
-def net_profile(chromosome, scenario=None, use_solar=None, use_base_load=None):
+def net_profile(chromosome, prices=None, use_solar=None, use_base_load=None):
     return evaluate(
         chromosome,
-        scenario=scenario,
+        prices=prices,
         use_solar=use_solar,
         use_base_load=use_base_load,
     )["net_import"]
 
 
-def baseline_net_profile(scenario=None, use_solar=None, use_base_load=None):
+def baseline_net_profile(prices=None, use_solar=None, use_base_load=None):
     return net_profile(
         baseline_chromosome(),
-        scenario=scenario,
+        prices=prices,
         use_solar=use_solar,
         use_base_load=use_base_load,
     )
 
 
-def savings(chromosome, scenario=None, use_solar=None, use_base_load=None):
+def savings(chromosome, prices=None, use_solar=None, use_base_load=None):
     baseline = evaluate(
         baseline_chromosome(),
-        scenario=scenario,
+        prices=prices,
         use_solar=use_solar,
         use_base_load=use_base_load,
     )
     optimized = evaluate(
         chromosome,
-        scenario=scenario,
+        prices=prices,
         use_solar=use_solar,
         use_base_load=use_base_load,
     )
@@ -215,15 +209,15 @@ def savings(chromosome, scenario=None, use_solar=None, use_base_load=None):
 
 
 def before_after_profiles(
-    chromosome, scenario=None, use_solar=None, use_base_load=None
+    chromosome, prices=None, use_solar=None, use_base_load=None
 ):
     return {
         "baseline": baseline_net_profile(
-            scenario=scenario, use_solar=use_solar, use_base_load=use_base_load
+            prices=prices, use_solar=use_solar, use_base_load=use_base_load
         ),
         "optimized": net_profile(
             chromosome,
-            scenario=scenario,
+            prices=prices,
             use_solar=use_solar,
             use_base_load=use_base_load,
         ),

@@ -9,13 +9,15 @@ from src.optimization.ga import (
     _init_population,
     _param,
     _select_parent,
+    _select_survivors,
     _to_int,
 )
-from src.optimization.operators import clamp, crossover_by_method, mutate_by_method
-
-LOCAL_SEARCH_TOP_K = 2
-LOCAL_SEARCH_MAX_SHIFT = 3
-LOCAL_SEARCH_GROUP_SHIFT = True
+from src.optimization.operators import (
+    SURVIVOR_SELECTIONS,
+    clamp,
+    crossover_by_method,
+    mutate_by_method,
+)
 
 
 def _shift_list(max_shift):
@@ -54,7 +56,6 @@ def _hill_climb(
     bounds,
     max_shift,
     group_shift,
-    scenario,
     on_eval=None,
 ):
     """Single-gene and whole-appliance shifts; keep only improving moves."""
@@ -64,7 +65,7 @@ def _hill_climb(
     groups = _appliance_groups()
 
     def evaluate_candidate(candidate):
-        candidate_result = evaluator.evaluate(candidate, scenario=scenario)
+        candidate_result = evaluator.evaluate(candidate)
         if on_eval is not None:
             on_eval(candidate_result)
         return candidate_result
@@ -102,14 +103,13 @@ def local_search(chromosome, budget=None, **params):
     max_evals = _param(params, "EVALUATION_BUDGET") if budget is None else budget
     max_shift = _param(params, "LOCAL_SEARCH_MAX_SHIFT")
     group_shift = _param(params, "LOCAL_SEARCH_GROUP_SHIFT")
-    scenario = _param(params, "OPTIMIZE_SCENARIO")
     bounds = [(job["earliest_start"], job["latest_start"]) for job in config.JOBS]
     start = [_to_int(gene) for gene in clamp(chromosome, bounds)]
     if evaluator.eval_count() >= max_evals:
         return start
-    start_result = evaluator.evaluate(start, scenario=scenario)
+    start_result = evaluator.evaluate(start)
     best, _ = _hill_climb(
-        start, start_result, max_evals, bounds, max_shift, group_shift, scenario
+        start, start_result, max_evals, bounds, max_shift, group_shift
     )
     return best
 
@@ -129,7 +129,6 @@ def run_memetic(seed, budget=None, record_history=False, **params):
     crossover_method = _param(params, "CROSSOVER_METHOD")
     mutation_method = _param(params, "MUTATION_METHOD")
     survivor_selection = _param(params, "SURVIVOR_SELECTION")
-    scenario = _param(params, "OPTIMIZE_SCENARIO")
     top_k = _param(params, "LOCAL_SEARCH_TOP_K")
     max_shift = _param(params, "LOCAL_SEARCH_MAX_SHIFT")
     group_shift = _param(params, "LOCAL_SEARCH_GROUP_SHIFT")
@@ -142,7 +141,7 @@ def run_memetic(seed, budget=None, record_history=False, **params):
         raise ValueError("TOURNAMENT_SIZE must be at least 1")
     if not 0 <= elitism < pop_size:
         raise ValueError("ELITISM must satisfy 0 <= ELITISM < POPULATION_SIZE")
-    if survivor_selection not in ("generational", "mu_plus_lambda"):
+    if survivor_selection not in SURVIVOR_SELECTIONS:
         raise ValueError(f"unknown survivor selection method: {survivor_selection!r}")
     if top_k < 1:
         raise ValueError("LOCAL_SEARCH_TOP_K must be at least 1")
@@ -171,7 +170,7 @@ def run_memetic(seed, budget=None, record_history=False, **params):
     for chromosome in initial_pop:
         if evaluator.eval_count() >= max_evals:
             break
-        result = evaluator.evaluate(chromosome, scenario=scenario)
+        result = evaluator.evaluate(chromosome)
         evaluated_pop.append((chromosome, result))
         if best_result is None or result["objective"] < best_result["objective"]:
             best_chrom = list(chromosome)
@@ -186,10 +185,11 @@ def run_memetic(seed, budget=None, record_history=False, **params):
     ls_calls = 0
     ls_evaluations = 0
     ls_skips = 0
+    ls_time = 0.0
     history = []
     generation = 0
     if record_history:
-        entry = _history_entry(generation, evaluated_pop, initial_best)
+        entry = _history_entry(generation, evaluated_pop, initial_best, best_result)
         entry["local_search_evaluations"] = 0
         entry["local_search_time"] = 0.0
         history.append(entry)
@@ -220,13 +220,14 @@ def run_memetic(seed, budget=None, record_history=False, **params):
                 bounds,
                 max_shift,
                 group_shift,
-                scenario,
                 on_eval=note,
             )
             evaluated = evaluator.eval_count() - evals_before
             ls_evaluations += evaluated
             generation_ls_evals += evaluated
-            generation_ls_time += time.perf_counter() - start_time
+            elapsed = time.perf_counter() - start_time
+            generation_ls_time += elapsed
+            ls_time += elapsed
             polished.add(tuple(chromosome))
             polished.add(tuple(new_chrom))
             polished_this_generation += 1
@@ -241,7 +242,10 @@ def run_memetic(seed, budget=None, record_history=False, **params):
             generation += 1
             if record_history:
                 entry = _history_entry(
-                    generation, evaluated_pop, best_result["objective"]
+                    generation,
+                    evaluated_pop,
+                    best_result["objective"],
+                    best_result,
                 )
                 entry["local_search_evaluations"] = generation_ls_evals
                 entry["local_search_time"] = generation_ls_time
@@ -249,7 +253,6 @@ def run_memetic(seed, budget=None, record_history=False, **params):
             break
 
         n_elites = min(elitism, len(evaluated_pop))
-        elites = [(list(chrom), result) for chrom, result in evaluated_pop[:n_elites]]
         offspring = []
         while (
             len(offspring) < max(0, pop_size - n_elites)
@@ -274,24 +277,23 @@ def run_memetic(seed, budget=None, record_history=False, **params):
                     child, bounds, mutation_rate, rng, method=mutation_method
                 )
                 child = [_to_int(gene) for gene in clamp(child, bounds)]
-                result = evaluator.evaluate(child, scenario=scenario)
+                result = evaluator.evaluate(child)
                 offspring.append((child, result))
                 if result["objective"] < best_result["objective"]:
                     best_chrom = list(child)
                     best_result = result
                 note(result)
 
-        if survivor_selection == "generational":
-            next_pop = elites + offspring
-        else:
-            combined = evaluated_pop + offspring
-            combined.sort(key=lambda item: item[1]["objective"])
-            next_pop = [(list(chrom), result) for chrom, result in combined[:pop_size]]
-        evaluated_pop = next_pop
+        evaluated_pop = _select_survivors(
+            evaluated_pop, offspring, n_elites, survivor_selection
+        )
         generation += 1
         if record_history:
             entry = _history_entry(
-                generation, evaluated_pop, best_result["objective"]
+                generation,
+                evaluated_pop,
+                best_result["objective"],
+                best_result,
             )
             entry["local_search_evaluations"] = generation_ls_evals
             entry["local_search_time"] = generation_ls_time
@@ -305,6 +307,7 @@ def run_memetic(seed, budget=None, record_history=False, **params):
         "ls_calls": ls_calls,
         "ls_evaluations": ls_evaluations,
         "ls_skips": ls_skips,
+        "ls_time": ls_time,
     }
     if record_history:
         out["history"] = history
