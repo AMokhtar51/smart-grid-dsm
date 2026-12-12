@@ -11,14 +11,29 @@ from src.optimization.operators import (
     mutate_by_method,
 )
 
+_NAMES = (
+    "POPULATION_SIZE", "TOURNAMENT_SIZE", "ELITISM", "CROSSOVER_RATE",
+    "MUTATION_RATE", "PARENT_SELECTION", "CROSSOVER_METHOD",
+    "MUTATION_METHOD", "SURVIVOR_SELECTION",
+)
+_TUNABLES = _NAMES + (
+    "EVALUATION_BUDGET",
+    "LOCAL_SEARCH_TOP_K",
+    "LOCAL_SEARCH_MAX_SHIFT",
+    "LOCAL_SEARCH_GROUP_SHIFT",
+)
 
-def _to_int(value):
+
+def _objective(item):
+    return item[1]["objective"]
+
+def to_int(value):
     if isinstance(value, bool):
         raise TypeError("Gene value cannot be a boolean")
     return operator.index(value)
 
 
-def _param(params, name):
+def param(params, name):
     return params[name] if name in params else getattr(config, name)
 
 
@@ -127,130 +142,99 @@ def _select_survivors(evaluated_pop, offspring, n_elites, method):
     raise ValueError(f"unknown survivor selection method: {method!r}")
 
 
-def run_ga(seed, budget=None, record_history=False, **params):
-    """Run the GA and return the best chromosome plus optional history.
-
-    ``params`` may override any of the solver defaults in ``config`` (for
-    example ``pop_size=20`` or ``parent_selection="rank"``).  Both algorithms
-    build the same initial population for a given seed.
-    """
+def evolve(seed, budget, record_history, params, polish=None):
+    for key in params:
+        if key not in _TUNABLES:
+            raise ValueError(f"unknown parameter: {key!r}")
     rng = random.Random(seed)
     evaluator.reset_eval_count()
 
-    pop_size = _param(params, "POPULATION_SIZE")
-    max_evals = _param(params, "EVALUATION_BUDGET") if budget is None else budget
-    tournament_size = _param(params, "TOURNAMENT_SIZE")
-    elitism = _param(params, "ELITISM")
-    crossover_rate = _param(params, "CROSSOVER_RATE")
-    mutation_rate = _param(params, "MUTATION_RATE")
-    parent_selection = _param(params, "PARENT_SELECTION")
-    crossover_method = _param(params, "CROSSOVER_METHOD")
-    mutation_method = _param(params, "MUTATION_METHOD")
-    survivor_selection = _param(params, "SURVIVOR_SELECTION")
+    p = {name: param(params, name) for name in _NAMES}
+    pop_size, elitism = p["POPULATION_SIZE"], p["ELITISM"]
+    max_evals = param(params, "EVALUATION_BUDGET") if budget is None else budget
 
     if pop_size < 1:
         raise ValueError("POPULATION_SIZE must be at least 1")
     if max_evals < 1:
         raise ValueError("Evaluation budget must be at least 1")
-    if tournament_size < 1:
+    if p["TOURNAMENT_SIZE"] < 1:
         raise ValueError("TOURNAMENT_SIZE must be at least 1")
     if not 0 <= elitism < pop_size:
         raise ValueError("ELITISM must satisfy 0 <= ELITISM < POPULATION_SIZE")
-    if survivor_selection not in SURVIVOR_SELECTIONS:
-        raise ValueError(f"unknown survivor selection method: {survivor_selection!r}")
+    if p["SURVIVOR_SELECTION"] not in SURVIVOR_SELECTIONS:
+        raise ValueError(f"unknown survivor selection method: {p['SURVIVOR_SELECTION']!r}")
 
     bounds = [(job["earliest_start"], job["latest_start"]) for job in config.JOBS]
-    initial_pop = _init_population(pop_size, bounds, rng)
-    evaluated_pop = []
-    best_chrom = None
-    best_result = None
-    trace = []
+    best = {"chrom": None, "result": None}
+    trace, history = [], []
 
-    for chromosome in initial_pop:
-        if evaluator.eval_count() >= max_evals:
-            break
+    def evaluate(chromosome):
         result = evaluator.evaluate(chromosome)
-        evaluated_pop.append((chromosome, result))
-        if best_result is None or result["objective"] < best_result["objective"]:
-            best_chrom = list(chromosome)
-            best_result = result
+        if best["result"] is None or result["objective"] < best["result"]["objective"]:
+            best["chrom"], best["result"] = list(chromosome), result
         if record_history:
             trace.append(
                 {
                     "evaluation": evaluator.eval_count(),
-                    "best_so_far": best_result["objective"],
+                    "best_so_far": best["result"]["objective"],
                 }
             )
+        return result
 
-    if not evaluated_pop or best_chrom is None:
+    def log(generation, extra=None):
+        if record_history:
+            entry = _history_entry(
+                generation, pop, best["result"]["objective"], best["result"]
+            )
+            entry.update(extra or {})
+            history.append(entry)
+
+    pop = []
+    for chromosome in _init_population(pop_size, bounds, rng):
+        if evaluator.eval_count() >= max_evals:
+            break
+        pop.append((chromosome, evaluate(chromosome)))
+    if not pop:
         raise ValueError("Initial population evaluation failed")
-    initial_best = best_result["objective"]
 
-    history = []
+    initial_best = best["result"]["objective"]
+    log(0, polish and {"local_search_evaluations": 0, "local_search_time": 0.0})
     generation = 0
-    if record_history:
-        history.append(
-            _history_entry(generation, evaluated_pop, initial_best, best_result)
-        )
 
     while evaluator.eval_count() < max_evals:
-        evaluated_pop.sort(key=lambda item: item[1]["objective"])
-        n_elites = min(elitism, len(evaluated_pop))
-        offspring = []
+        pop.sort(key=_objective)
+        extra = polish(pop, evaluate, max_evals, bounds) if polish else None
+        pop.sort(key=_objective)
+        if evaluator.eval_count() >= max_evals:
+            generation += 1
+            log(generation, extra)
+            break
 
-        while (
-            len(offspring) < max(0, pop_size - n_elites)
-            and evaluator.eval_count() < max_evals
-        ):
-            parent1 = _select_parent(
-                evaluated_pop, tournament_size, rng, parent_selection
+        n_elites = min(elitism, len(pop))
+        n_children = pop_size - n_elites
+        offspring = []
+        while len(offspring) < n_children and evaluator.eval_count() < max_evals:
+            parent1 = _select_parent(pop, p["TOURNAMENT_SIZE"], rng, p["PARENT_SELECTION"])
+            parent2 = _select_parent(pop, p["TOURNAMENT_SIZE"], rng, p["PARENT_SELECTION"])
+            children = crossover_by_method(
+                parent1, parent2, p["CROSSOVER_RATE"], rng, method=p["CROSSOVER_METHOD"]
             )
-            parent2 = _select_parent(
-                evaluated_pop, tournament_size, rng, parent_selection
-            )
-            child1, child2 = crossover_by_method(
-                parent1, parent2, crossover_rate, rng, method=crossover_method
-            )
-            for child in (child1, child2):
-                if (
-                    len(offspring) >= pop_size - n_elites
-                    or evaluator.eval_count() >= max_evals
-                ):
+            for child in children:
+                if len(offspring) >= n_children or evaluator.eval_count() >= max_evals:
                     break
                 child = mutate_by_method(
-                    child, bounds, mutation_rate, rng, method=mutation_method
+                    child, bounds, p["MUTATION_RATE"], rng, method=p["MUTATION_METHOD"]
                 )
-                child = [_to_int(gene) for gene in clamp(child, bounds)]
-                result = evaluator.evaluate(child)
-                offspring.append((child, result))
-                if result["objective"] < best_result["objective"]:
-                    best_chrom = list(child)
-                    best_result = result
-                if record_history:
-                    trace.append(
-                        {
-                            "evaluation": evaluator.eval_count(),
-                            "best_so_far": best_result["objective"],
-                        }
-                    )
+                child = [to_int(gene) for gene in clamp(child, bounds)]
+                offspring.append((child, evaluate(child)))
 
-        evaluated_pop = _select_survivors(
-            evaluated_pop, offspring, n_elites, survivor_selection
-        )
+        pop = _select_survivors(pop, offspring, n_elites, p["SURVIVOR_SELECTION"])
         generation += 1
-        if record_history:
-            history.append(
-                _history_entry(
-                    generation,
-                    evaluated_pop,
-                    best_result["objective"],
-                    best_result,
-                )
-            )
+        log(generation, extra)
 
     out = {
-        "best_chromosome": list(best_chrom),
-        "best_result": best_result,
+        "best_chromosome": best["chrom"],
+        "best_result": best["result"],
         "evaluations_used": evaluator.eval_count(),
         "initial_best_objective": initial_best,
     }
@@ -258,3 +242,8 @@ def run_ga(seed, budget=None, record_history=False, **params):
         out["history"] = history
         out["trace"] = trace
     return out
+
+
+def run_ga(seed, budget=None, record_history=False, **params):
+    """Run the GA. ``params`` override config names, e.g. POPULATION_SIZE=20."""
+    return evolve(seed, budget, record_history, params)

@@ -1,23 +1,10 @@
 """Memetic algorithm: the GA plus a budgeted hill climber on unpolished individuals."""
 
-import random
 import time
 
 from src.optimization import config, evaluator
-from src.optimization.ga import (
-    _history_entry,
-    _init_population,
-    _param,
-    _select_parent,
-    _select_survivors,
-    _to_int,
-)
-from src.optimization.operators import (
-    SURVIVOR_SELECTIONS,
-    clamp,
-    crossover_by_method,
-    mutate_by_method,
-)
+from src.optimization.ga import evolve, param, to_int
+from src.optimization.operators import clamp
 
 
 def _shift_list(max_shift):
@@ -39,277 +26,105 @@ def group_shift_candidates(chromosome, bounds, groups, shifts):
             continue
         for step in shifts:
             if all(
-                bounds[index][0] <= chromosome[index] + step <= bounds[index][1]
-                for index in indices
+                bounds[i][0] <= chromosome[i] + step <= bounds[i][1] for i in indices
             ):
                 candidate = list(chromosome)
-                for index in indices:
-                    candidate[index] += step
+                for i in indices:
+                    candidate[i] += step
                 candidates.append(candidate)
     return candidates
 
 
-def _hill_climb(
-    chromosome,
-    result,
-    max_evals,
-    bounds,
-    max_shift,
-    group_shift,
-    on_eval=None,
-):
-    """Single-gene and whole-appliance shifts; keep only improving moves."""
-    best = list(chromosome)
-    best_result = result
+def _hill_climb(chromosome, result, evaluate, max_evals, bounds, max_shift, group_shift):
+    best, best_result = list(chromosome), result
     shifts = _shift_list(max_shift)
     groups = _appliance_groups()
-
-    def evaluate_candidate(candidate):
-        candidate_result = evaluator.evaluate(candidate)
-        if on_eval is not None:
-            on_eval(candidate_result)
-        return candidate_result
-
     improved = True
+
+    def attempt(candidate):
+        nonlocal best, best_result, improved
+        candidate_result = evaluate(candidate)
+        if candidate_result["objective"] < best_result["objective"]:
+            best, best_result, improved = candidate, candidate_result, True
+
     while improved:
         improved = False
-        for index in range(len(best)):
-            low, high = bounds[index]
+        for index, (low, high) in enumerate(bounds):
             for step in shifts:
-                new_slot = best[index] + step
-                if not low <= new_slot <= high:
+                if not low <= best[index] + step <= high:
                     continue
                 if evaluator.eval_count() >= max_evals:
                     return best, best_result
                 candidate = list(best)
-                candidate[index] = new_slot
-                candidate_result = evaluate_candidate(candidate)
-                if candidate_result["objective"] < best_result["objective"]:
-                    best, best_result = candidate, candidate_result
-                    improved = True
+                candidate[index] += step
+                attempt(candidate)
         if group_shift:
             for candidate in group_shift_candidates(best, bounds, groups, shifts):
                 if evaluator.eval_count() >= max_evals:
                     return best, best_result
-                candidate_result = evaluate_candidate(candidate)
-                if candidate_result["objective"] < best_result["objective"]:
-                    best, best_result = candidate, candidate_result
-                    improved = True
+                attempt(candidate)
     return best, best_result
 
 
 def local_search(chromosome, budget=None, **params):
     """Public hill-climb helper used by tests and the GUI."""
-    max_evals = _param(params, "EVALUATION_BUDGET") if budget is None else budget
-    max_shift = _param(params, "LOCAL_SEARCH_MAX_SHIFT")
-    group_shift = _param(params, "LOCAL_SEARCH_GROUP_SHIFT")
+    max_evals = param(params, "EVALUATION_BUDGET") if budget is None else budget
     bounds = [(job["earliest_start"], job["latest_start"]) for job in config.JOBS]
-    start = [_to_int(gene) for gene in clamp(chromosome, bounds)]
+    start = [to_int(gene) for gene in clamp(chromosome, bounds)]
     if evaluator.eval_count() >= max_evals:
         return start
-    start_result = evaluator.evaluate(start)
     best, _ = _hill_climb(
-        start, start_result, max_evals, bounds, max_shift, group_shift
+        start,
+        evaluator.evaluate(start),
+        evaluator.evaluate,
+        max_evals,
+        bounds,
+        param(params, "LOCAL_SEARCH_MAX_SHIFT"),
+        param(params, "LOCAL_SEARCH_GROUP_SHIFT"),
     )
     return best
 
 
-def run_memetic(seed, budget=None, record_history=False, **params):
-    """Run the MA; local-search evaluations share the global budget."""
-    rng = random.Random(seed)
-    evaluator.reset_eval_count()
-
-    pop_size = _param(params, "POPULATION_SIZE")
-    max_evals = _param(params, "EVALUATION_BUDGET") if budget is None else budget
-    tournament_size = _param(params, "TOURNAMENT_SIZE")
-    elitism = _param(params, "ELITISM")
-    crossover_rate = _param(params, "CROSSOVER_RATE")
-    mutation_rate = _param(params, "MUTATION_RATE")
-    parent_selection = _param(params, "PARENT_SELECTION")
-    crossover_method = _param(params, "CROSSOVER_METHOD")
-    mutation_method = _param(params, "MUTATION_METHOD")
-    survivor_selection = _param(params, "SURVIVOR_SELECTION")
-    top_k = _param(params, "LOCAL_SEARCH_TOP_K")
-    max_shift = _param(params, "LOCAL_SEARCH_MAX_SHIFT")
-    group_shift = _param(params, "LOCAL_SEARCH_GROUP_SHIFT")
-
-    if pop_size < 1:
-        raise ValueError("POPULATION_SIZE must be at least 1")
-    if max_evals < 1:
-        raise ValueError("Evaluation budget must be at least 1")
-    if tournament_size < 1:
-        raise ValueError("TOURNAMENT_SIZE must be at least 1")
-    if not 0 <= elitism < pop_size:
-        raise ValueError("ELITISM must satisfy 0 <= ELITISM < POPULATION_SIZE")
-    if survivor_selection not in SURVIVOR_SELECTIONS:
-        raise ValueError(f"unknown survivor selection method: {survivor_selection!r}")
+def _make_polisher(params):
+    top_k = param(params, "LOCAL_SEARCH_TOP_K")
+    max_shift = param(params, "LOCAL_SEARCH_MAX_SHIFT")
+    group_shift = param(params, "LOCAL_SEARCH_GROUP_SHIFT")
     if top_k < 1:
         raise ValueError("LOCAL_SEARCH_TOP_K must be at least 1")
     if max_shift < 1:
         raise ValueError("LOCAL_SEARCH_MAX_SHIFT must be at least 1")
 
-    bounds = [(job["earliest_start"], job["latest_start"]) for job in config.JOBS]
-    initial_pop = _init_population(pop_size, bounds, rng)
-    evaluated_pop = []
-    best_chrom = None
-    best_result = None
-    trace = []
-    running_best = {"objective": float("inf")}
-
-    def note(candidate_result):
-        if candidate_result["objective"] < running_best["objective"]:
-            running_best["objective"] = candidate_result["objective"]
-        if record_history:
-            trace.append(
-                {
-                    "evaluation": evaluator.eval_count(),
-                    "best_so_far": running_best["objective"],
-                }
-            )
-
-    for chromosome in initial_pop:
-        if evaluator.eval_count() >= max_evals:
-            break
-        result = evaluator.evaluate(chromosome)
-        evaluated_pop.append((chromosome, result))
-        if best_result is None or result["objective"] < best_result["objective"]:
-            best_chrom = list(chromosome)
-            best_result = result
-        note(result)
-
-    if not evaluated_pop or best_chrom is None:
-        raise ValueError("Initial population evaluation failed")
-    initial_best = best_result["objective"]
-
     polished = set()
-    ls_calls = 0
-    ls_evaluations = 0
-    ls_skips = 0
-    ls_time = 0.0
-    history = []
-    generation = 0
-    if record_history:
-        entry = _history_entry(generation, evaluated_pop, initial_best, best_result)
-        entry["local_search_evaluations"] = 0
-        entry["local_search_time"] = 0.0
-        history.append(entry)
+    stats = {"ls_calls": 0, "ls_evaluations": 0, "ls_skips": 0, "ls_time": 0.0}
 
-    while evaluator.eval_count() < max_evals:
-        evaluated_pop.sort(key=lambda item: item[1]["objective"])
-        generation_ls_evals = 0
-        generation_ls_time = 0.0
-        polished_this_generation = 0
-
-        # Scan down the sorted population and polish the first k individuals
-        # that have never been polished, not just the top k positions.
-        for index, (chromosome, result) in enumerate(evaluated_pop):
-            if polished_this_generation >= top_k:
-                break
-            if evaluator.eval_count() >= max_evals:
+    def polish(pop, evaluate, max_evals, bounds):
+        evals_before = evaluator.eval_count()
+        start_time = time.perf_counter()
+        done = 0
+        for index, (chromosome, result) in enumerate(pop):
+            if done >= top_k or evaluator.eval_count() >= max_evals:
                 break
             if tuple(chromosome) in polished:
-                ls_skips += 1
+                stats["ls_skips"] += 1
                 continue
-            ls_calls += 1
-            evals_before = evaluator.eval_count()
-            start_time = time.perf_counter()
             new_chrom, new_result = _hill_climb(
-                chromosome,
-                result,
-                max_evals,
-                bounds,
-                max_shift,
-                group_shift,
-                on_eval=note,
+                chromosome, result, evaluate, max_evals, bounds, max_shift, group_shift
             )
-            evaluated = evaluator.eval_count() - evals_before
-            ls_evaluations += evaluated
-            generation_ls_evals += evaluated
-            elapsed = time.perf_counter() - start_time
-            generation_ls_time += elapsed
-            ls_time += elapsed
-            polished.add(tuple(chromosome))
-            polished.add(tuple(new_chrom))
-            polished_this_generation += 1
+            polished.update((tuple(chromosome), tuple(new_chrom)))
+            stats["ls_calls"] += 1
+            done += 1
             if new_result["objective"] < result["objective"]:
-                evaluated_pop[index] = (new_chrom, new_result)
-                if new_result["objective"] < best_result["objective"]:
-                    best_chrom = list(new_chrom)
-                    best_result = new_result
+                pop[index] = (new_chrom, new_result)
+        evals = evaluator.eval_count() - evals_before
+        seconds = time.perf_counter() - start_time
+        stats["ls_evaluations"] += evals
+        stats["ls_time"] += seconds
+        return {"local_search_evaluations": evals, "local_search_time": seconds}
 
-        evaluated_pop.sort(key=lambda item: item[1]["objective"])
-        if evaluator.eval_count() >= max_evals:
-            generation += 1
-            if record_history:
-                entry = _history_entry(
-                    generation,
-                    evaluated_pop,
-                    best_result["objective"],
-                    best_result,
-                )
-                entry["local_search_evaluations"] = generation_ls_evals
-                entry["local_search_time"] = generation_ls_time
-                history.append(entry)
-            break
+    return polish, stats
 
-        n_elites = min(elitism, len(evaluated_pop))
-        offspring = []
-        while (
-            len(offspring) < max(0, pop_size - n_elites)
-            and evaluator.eval_count() < max_evals
-        ):
-            parent1 = _select_parent(
-                evaluated_pop, tournament_size, rng, parent_selection
-            )
-            parent2 = _select_parent(
-                evaluated_pop, tournament_size, rng, parent_selection
-            )
-            child1, child2 = crossover_by_method(
-                parent1, parent2, crossover_rate, rng, method=crossover_method
-            )
-            for child in (child1, child2):
-                if (
-                    len(offspring) >= pop_size - n_elites
-                    or evaluator.eval_count() >= max_evals
-                ):
-                    break
-                child = mutate_by_method(
-                    child, bounds, mutation_rate, rng, method=mutation_method
-                )
-                child = [_to_int(gene) for gene in clamp(child, bounds)]
-                result = evaluator.evaluate(child)
-                offspring.append((child, result))
-                if result["objective"] < best_result["objective"]:
-                    best_chrom = list(child)
-                    best_result = result
-                note(result)
 
-        evaluated_pop = _select_survivors(
-            evaluated_pop, offspring, n_elites, survivor_selection
-        )
-        generation += 1
-        if record_history:
-            entry = _history_entry(
-                generation,
-                evaluated_pop,
-                best_result["objective"],
-                best_result,
-            )
-            entry["local_search_evaluations"] = generation_ls_evals
-            entry["local_search_time"] = generation_ls_time
-            history.append(entry)
-
-    out = {
-        "best_chromosome": list(best_chrom),
-        "best_result": best_result,
-        "evaluations_used": evaluator.eval_count(),
-        "initial_best_objective": initial_best,
-        "ls_calls": ls_calls,
-        "ls_evaluations": ls_evaluations,
-        "ls_skips": ls_skips,
-        "ls_time": ls_time,
-    }
-    if record_history:
-        out["history"] = history
-        out["trace"] = trace
-    return out
+def run_memetic(seed, budget=None, record_history=False, **params):
+    """Run the MA; local-search evaluations share the global budget."""
+    polish, stats = _make_polisher(params)
+    return {**evolve(seed, budget, record_history, params, polish), **stats}

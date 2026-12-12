@@ -1,214 +1,216 @@
-# Smart grid DSM analysis
+# Analysis of results
 
-Generated from the in-memory experiment rows in one run; no raw CSV files are stored. Figures sit next to this file. Regenerate with `python -m src.experiments all`.
+Genetic algorithm (GA) versus memetic algorithm (MA: the GA plus hill climbing) on the smart-grid scheduling problem. Regenerate with `python -m src.experiments all`.
 
-## Files
+## 1. Application of the GA and the MA
 
-| File | Contents |
-|---|---|
-| `convergence_ga.png` | GA best-so-far objective per generation (mean and min-max band across seeds). |
-| `convergence_ma.png` | MA best-so-far objective per generation (mean and min-max band across seeds). |
-| `convergence_compare.png` | GA versus MA on the shared evaluation budget. |
-| `discussion_<factor>.png` | One-factor-at-a-time effect of parent selection, crossover, mutation method/rate, population size, elitism, survivor selection or local search. |
-| `profiles_tou.png` | Baseline versus optimised household load with solar and price overlaid. |
-| `savings_summary.png` | Cost and peak before/after for the best schedule. |
-| `tradeoff_cost_peak.png` | Cost-versus-peak trade-off from the W_PEAK sweep. |
+Both algorithms ran on 3 seeds with a budget of 250 evaluations. Objective = cost + 10 * peak + 1000 * violations; lower is better.
 
-## GA vs MA benchmark
+| Algorithm | Mean objective ± std | Best | Worst | Mean cost | Mean peak | Mean violations |
+|---|---|---|---|---|---|---|
+| GA | 95.6013 ± 3.3291 | 91.8100 | 98.0470 | 25.2680 | 7.0333 | 0.000 |
+| MA | 91.6473 ± 9.7408 | 80.4100 | 97.6850 | 23.9807 | 6.7667 | 0.000 |
 
-Seeds: 30. Budget ladder: [100, 250, 500, 1000, 2000, 5000]. Objective = cost + W_PEAK * peak + 1000 * violations; lower is better.
-W_PEAK = 10.0. 'Best found' means the best objective seen in this run set; it is not a certified global optimum.
+With the same seed, the MA beat the GA on 2 of 3 seeds, tied on 0 and lost on 1.
 
-Best found objective: 71.8690. Cost and peak are reported separately below.
+The best schedule found cuts cost from 69.964 to 27.410 (60.8% lower) and peak from 9.869 kW to 5.300 kW (46.3% lower) compared with the naive baseline.
 
-| Budget | Algorithm | Seeds at best found | Median objective | Mean | Std | Best | Worst | Mean cost | Mean peak | Violations | Interruptions | LS calls |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | GA | 0/30 | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 28.6329 | 6.6780 | 0.000 | 3.333 | 0.0 |
-| 100 | MA | 0/30 | 96.6845 | 91.3680 | 8.3718 | 76.6760 | 100.7000 | 25.3167 | 6.6051 | 0.000 | 3.133 | 1.0 |
-| 250 | GA | 0/30 | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 27.7097 | 6.3072 | 0.000 | 2.933 | 0.0 |
-| 250 | MA | 0/30 | 86.1160 | 87.3306 | 9.5366 | 71.9160 | 98.5000 | 24.6639 | 6.2667 | 0.000 | 2.833 | 1.7 |
-| 500 | GA | 0/30 | 83.1085 | 85.2754 | 7.8190 | 72.2850 | 95.9000 | 25.8774 | 5.9398 | 0.000 | 2.267 | 0.0 |
-| 500 | MA | 0/30 | 82.8770 | 85.9144 | 10.0236 | 71.9160 | 97.6160 | 24.7144 | 6.1200 | 0.000 | 2.733 | 2.7 |
-| 1000 | GA | 0/30 | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 24.7251 | 5.6716 | 0.000 | 1.933 | 0.0 |
-| 1000 | MA | 3/30 | 79.1005 | 82.3235 | 9.6355 | 71.8690 | 96.8470 | 24.7672 | 5.7556 | 0.000 | 2.367 | 5.4 |
-| 2000 | GA | 2/30 | 72.5660 | 79.0485 | 10.0375 | 71.8690 | 95.1000 | 23.9818 | 5.5067 | 0.000 | 1.867 | 0.0 |
-| 2000 | MA | 6/30 | 73.8710 | 78.0609 | 7.9738 | 71.8690 | 95.7000 | 24.8609 | 5.3200 | 0.000 | 2.067 | 11.7 |
-| 5000 | GA | 5/30 | 72.3160 | 78.2372 | 10.3445 | 71.8690 | 95.1000 | 23.7706 | 5.4467 | 0.000 | 1.833 | 0.0 |
-| 5000 | MA | 18/30 | 71.8690 | 74.9088 | 7.1112 | 71.8690 | 95.1000 | 24.5088 | 5.0400 | 0.000 | 1.667 | 30.8 |
+### Performance across generations
 
-| Budget | MA better | Tie | MA worse | Median MA-GA | Raw p | Holm p | Label |
-|---|---|---|---|---|---|---|---|
-| 100 | 27 | 0 | 3 | -3.6615 | 1.598e-05 | 9.587e-05 | significant |
-| 250 | 20 | 0 | 10 | -1.2315 | 0.06356 | 0.2542 | not significant |
-| 500 | 12 | 0 | 18 | 1.2155 | 0.428 | 1 | not significant |
-| 1000 | 13 | 1 | 16 | 0.6000 | 0.3779 | 1 | not significant |
-| 2000 | 12 | 4 | 14 | 0.0000 | 1 | 1 | not significant |
-| 5000 | 18 | 8 | 4 | -0.1310 | 0.02524 | 0.1262 | not significant |
+![GA convergence](convergence_ga.png)
 
-Holm correction is applied across budgets. An all-ties block is reported as p = 1 and label 'identical'.
+![MA convergence](convergence_ma.png)
 
-## Savings
+![GA vs MA](convergence_compare.png)
 
-Baseline is the naive user schedule; best found is the minimum-objective row. This is not a certified optimum.
+### Best schedule: before and after
 
-| Baseline cost | Best cost | Cost saving | Baseline peak (kW) | Best peak (kW) | Peak saving |
+![Load profiles](profiles_tou.png)
+
+## 2. Discussion and analysis of results
+
+One factor changes at a time and everything else stays at the default. Seeds: 3. Budgets: [100, 250]. Table cells are the mean ± std of the best objective across seeds (lower is better); bold is the best setting in that column. A difference is called clear when the gap between the default's mean and the best setting's mean is larger than the larger of their standard deviations.
+
+### Summary at budget 250
+
+| Factor | Algorithm | Default | Best setting | Improvement over default | Clear? |
 |---|---|---|---|---|---|
-| 69.964 | 24.869 | 64.45% | 9.869 | 4.700 | 52.38% |
+| Parents' selection | GA | tournament | rank | 3.1% | no |
+| Parents' selection | MA | tournament | tournament | - | - |
+| Crossover | GA | one_point | two_point | 14.1% | yes |
+| Crossover | MA | one_point | one_point | - | - |
+| Mutation method | GA | random_reset | swap | 7.4% | no |
+| Mutation method | MA | random_reset | random_reset | - | - |
+| Mutation rate | GA | 0.1 | 0.2 | 13.1% | yes |
+| Mutation rate | MA | 0.1 | 0.01 | 0.0% | no |
+| Population size | GA | 50 | 20 | 15.2% | yes |
+| Population size | MA | 50 | 100 | 7.2% | no |
+| Local search | MA | GA (no local search) | MA max_shift=5 | 7.5% | no |
+| Survivors' selection | GA | generational | mu_plus_lambda | 11.7% | yes |
+| Survivors' selection | MA | generational | generational | - | - |
+| Elitism | GA | 2 | 5 | 5.2% | yes |
+| Elitism | MA | 2 | 0 | 0.0% | no |
 
-## W_PEAK sweep
+### Parents' selection
 
-EV-only minimum net peak by exhaustive enumeration: 4.7000 kW. This is a lower bound; all other appliances are ignored. It is validation, not an optimisation competitor.
+![Parents' selection](discussion_parent_selection.png)
 
-| W_PEAK | Algorithm | Runs at bound | Median cost | Median peak | Mean interruptions (EV) | Mean interruptions (WH) | Runs with any interruption |
-|---|---|---|---|---|---|---|---|
-| 1 | GA | 0/30 | 20.1000 | 7.5000 | 0.93 | 0.73 | 25/30 |
-| 1 | MA | 0/30 | 21.0000 | 7.5000 | 1.93 | 0.90 | 30/30 |
-| 2 | GA | 0/30 | 20.1000 | 7.5000 | 1.00 | 0.80 | 27/30 |
-| 2 | MA | 1/30 | 20.9000 | 7.5000 | 1.77 | 1.03 | 30/30 |
-| 5 | GA | 10/30 | 24.8690 | 5.6500 | 0.83 | 1.17 | 29/30 |
-| 5 | MA | 6/30 | 23.2190 | 6.7500 | 1.27 | 1.23 | 30/30 |
-| 10 | GA | 15/30 | 26.0240 | 4.8735 | 0.77 | 1.17 | 28/30 |
-| 10 | MA | 11/30 | 25.7085 | 5.3000 | 1.00 | 1.37 | 30/30 |
+**GA**: at budget 250, rank is best, 3.1% lower than tournament (within the seed-to-seed spread).
 
-Chosen rule: no W_PEAK reached the bound on more than half of all runs, so the fallback chose the weight with the most runs at the bound: W_PEAK = 10 (26/60 runs).
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| tournament (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| roulette | 98.0363 ± 2.6798 | 94.0303 ± 3.6493 |
+| rank | **93.5040 ± 9.8911** | **92.6503 ± 9.3205** |
 
-## One-factor-at-a-time study
+**MA**: at budget 250, the default (tournament) is the best setting.
 
-Fixed instance and pricing: ToU. Seeds: 30. Budgets: [100, 250, 1000]. W_PEAK = 10.0.
-Each table changes one factor while all other parameters stay at the default. Holm correction is applied within each budget row of a table.
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| tournament (default) | **91.9703 ± 9.7521** | **91.6473 ± 9.7408** |
+| roulette | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| rank | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
 
-### parent_selection
+### Crossover
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | tournament | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | roulette | 98.1425 | 96.2477 | 5.6175 | 82.6630 | 102.9690 | 0.0000 | 0.2792 | 0.8377 | 0.0 | 0.0000 |
-| 100 | rank | 98.0365 | 95.8941 | 6.2195 | 82.1170 | 102.9700 | 0.0350 | 0.9602 | 1 | 0.0 | 0.0000 |
-| 250 | tournament | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | roulette | 92.9200 | 92.1811 | 6.3619 | 77.2480 | 100.0470 | 1.2300 | 0.05769 | 0.1731 | 0.0 | 0.0000 |
-| 250 | rank | 89.4740 | 89.6157 | 6.7363 | 79.8320 | 101.1880 | -1.1250 | 0.4679 | 0.9359 | 0.0 | 0.0000 |
-| 1000 | tournament | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | roulette | 81.3625 | 81.6809 | 5.3822 | 72.4320 | 92.5160 | 4.5055 | 0.612 | 1 | 0.0 | 0.0000 |
-| 1000 | rank | 78.9175 | 79.6983 | 6.5851 | 72.2380 | 95.1000 | 0.1840 | 0.5519 | 1 | 0.0 | 0.0000 |
+![Crossover](discussion_crossover.png)
 
-### crossover
+**GA**: at budget 250, two_point is best, 14.1% lower than one_point (a clear difference).
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | one_point | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | two_point | 97.3690 | 94.5465 | 6.7947 | 75.9380 | 101.3760 | 0.0000 | 0.4108 | 1 | 0.0 | 0.0000 |
-| 100 | uniform | 98.1400 | 95.6134 | 6.5646 | 82.6630 | 102.5940 | 0.3330 | 0.4992 | 1 | 0.0 | 0.0000 |
-| 250 | one_point | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | two_point | 86.8995 | 87.9664 | 6.9941 | 74.0760 | 99.2000 | -1.4655 | 0.1048 | 0.2097 | 0.0 | 0.0000 |
-| 250 | uniform | 88.1730 | 88.2598 | 6.2307 | 76.0630 | 98.1470 | -2.3995 | 0.06887 | 0.2066 | 0.0 | 0.0000 |
-| 1000 | one_point | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | two_point | 75.2985 | 78.1814 | 7.3368 | 71.9160 | 95.4000 | -0.2700 | 0.1782 | 0.3565 | 0.0 | 0.0000 |
-| 1000 | uniform | 73.5005 | 76.4397 | 6.0387 | 71.8690 | 95.4000 | -1.4015 | 0.03272 | 0.09816 | 0.0 | 0.0000 |
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| one_point (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| two_point | **94.5257 ± 7.4891** | **82.1020 ± 1.7741** |
+| uniform | 98.6067 ± 1.1768 | 91.9630 ± 7.5525 |
 
-### mutation
+**MA**: at budget 250, the default (one_point) is the best setting.
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | random_reset | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | shift | 96.7660 | 95.3036 | 6.0834 | 81.6170 | 103.2000 | 0.0000 | 0.8718 | 1 | 0.0 | 0.0000 |
-| 100 | swap | 96.2900 | 94.6866 | 6.2555 | 78.9710 | 103.7160 | 0.0000 | 0.1762 | 0.5286 | 0.0 | 0.0000 |
-| 250 | random_reset | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | shift | 90.3730 | 90.3117 | 6.1223 | 80.7000 | 99.2940 | -0.4080 | 0.6263 | 1 | 0.0 | 0.0000 |
-| 250 | swap | 86.5725 | 86.8914 | 6.7177 | 75.8570 | 98.9160 | -2.0280 | 0.02623 | 0.07869 | 0.0 | 0.0000 |
-| 1000 | random_reset | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | shift | 80.6945 | 83.1409 | 9.1290 | 72.1010 | 96.8000 | 0.8610 | 0.1534 | 0.3067 | 0.0 | 0.0000 |
-| 1000 | swap | 73.9130 | 75.8351 | 5.8459 | 71.9160 | 96.0690 | -0.9360 | 0.008008 | 0.02402 | 0.0 | 0.0000 |
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| one_point (default) | **91.9703 ± 9.7521** | **91.6473 ± 9.7408** |
+| two_point | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| uniform | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
 
-### mutation_rate
+### Mutation method
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | 0.01 | 98.3960 | 95.1964 | 6.9952 | 78.9710 | 102.4880 | 0.0610 | 0.9717 | 1 | 0.0 | 0.0000 |
-| 100 | 0.05 | 97.9085 | 95.3814 | 6.3916 | 78.9710 | 104.3630 | -0.0580 | 0.6068 | 1 | 0.0 | 0.0000 |
-| 100 | 0.1 | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | 0.2 | 96.9350 | 94.9879 | 5.6829 | 82.6630 | 102.1230 | -0.4805 | 0.2901 | 1 | 0.0 | 0.0000 |
-| 100 | 0.4 | 94.2660 | 93.2032 | 6.8256 | 79.8570 | 103.0100 | -0.8190 | 0.1349 | 0.6744 | 0.0 | 0.0000 |
-| 250 | 0.01 | 91.7290 | 89.2210 | 7.2153 | 76.9020 | 99.4470 | -1.3035 | 0.1142 | 0.5709 | 0.0 | 0.0000 |
-| 250 | 0.05 | 91.6645 | 89.5598 | 7.8256 | 73.3160 | 98.4940 | -0.6915 | 0.2367 | 0.7637 | 0.0 | 0.0000 |
-| 250 | 0.1 | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | 0.2 | 87.9860 | 88.9159 | 6.7151 | 75.9260 | 99.6690 | -1.5600 | 0.1909 | 0.7637 | 0.0 | 0.0000 |
-| 250 | 0.4 | 89.3670 | 88.8228 | 5.6355 | 79.6160 | 98.2700 | -0.9280 | 0.2367 | 0.7637 | 0.0 | 0.0000 |
-| 1000 | 0.01 | 81.0755 | 84.1720 | 8.5684 | 72.0540 | 96.1940 | 1.6425 | 0.01574 | 0.07872 | 0.0 | 0.0000 |
-| 1000 | 0.05 | 78.6585 | 81.5616 | 9.4068 | 72.0540 | 95.4000 | 0.0000 | 0.8532 | 1 | 0.0 | 0.0000 |
-| 1000 | 0.1 | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | 0.2 | 75.3790 | 78.2186 | 6.7525 | 72.0540 | 95.1470 | -0.0580 | 0.325 | 1 | 0.0 | 0.0000 |
-| 1000 | 0.4 | 80.0100 | 80.1717 | 3.5980 | 74.8100 | 86.9160 | 2.8595 | 0.7922 | 1 | 0.0 | 0.0000 |
+![Mutation method](discussion_mutation.png)
 
-### population_size
+**GA**: at budget 250, swap is best, 7.4% lower than random_reset (within the seed-to-seed spread).
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | 10 | 96.7580 | 93.8231 | 6.5683 | 74.6020 | 100.4000 | -2.8355 | 0.1642 | 0.4926 | 0.0 | 0.0000 |
-| 100 | 20 | 91.9550 | 91.7776 | 6.3830 | 81.0100 | 99.7570 | -2.8015 | 0.007111 | 0.02845 | 0.0 | 0.0000 |
-| 100 | 50 | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | 100 | 97.8650 | 95.1065 | 6.7038 | 78.4570 | 102.1230 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | 10 | 95.1235 | 90.9957 | 7.7014 | 73.8790 | 97.4000 | 0.2655 | 0.9193 | 1 | 0.0 | 0.0000 |
-| 250 | 20 | 82.1570 | 86.1824 | 7.7571 | 74.2570 | 98.2000 | -2.9030 | 0.03842 | 0.1537 | 0.0 | 0.0000 |
-| 250 | 50 | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | 100 | 90.6060 | 89.8886 | 7.2278 | 77.5880 | 98.9260 | 0.2735 | 0.7457 | 1 | 0.0 | 0.0000 |
-| 1000 | 10 | 95.1000 | 89.8787 | 8.2810 | 72.4540 | 95.4000 | 7.3185 | 0.0009348 | 0.003739 | 0.0 | 0.0000 |
-| 1000 | 20 | 79.0005 | 83.1377 | 9.6099 | 71.8690 | 95.1000 | 0.0000 | 0.4834 | 0.9667 | 0.0 | 0.0000 |
-| 1000 | 50 | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | 100 | 75.4825 | 76.8136 | 3.4942 | 72.3160 | 82.9260 | -0.6740 | 0.1564 | 0.4692 | 0.0 | 0.0000 |
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| random_reset (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| shift | **91.7167 ± 9.1706** | 89.3070 ± 7.6731 |
+| swap | 97.7143 ± 3.2325 | **88.5113 ± 8.1112** |
 
-### elitism
+**MA**: at budget 250, the default (random_reset) is the best setting.
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | 0 | 98.2395 | 95.4135 | 6.8183 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | 1 | 98.2395 | 95.4135 | 6.8183 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | 2 | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | 5 | 98.3590 | 96.0943 | 6.0080 | 82.3100 | 103.2000 | 0.0000 | 0.5 | 1 | 0.0 | 0.0000 |
-| 250 | 0 | 91.9515 | 90.2443 | 7.2451 | 75.0700 | 100.3320 | 0.0000 | 0.8028 | 1 | 0.0 | 0.0000 |
-| 250 | 1 | 91.0055 | 89.9767 | 7.3443 | 76.9260 | 101.3000 | -0.2000 | 0.6583 | 1 | 0.0 | 0.0000 |
-| 250 | 2 | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | 5 | 88.3965 | 88.2541 | 6.5285 | 74.9760 | 99.6470 | -2.0720 | 0.02983 | 0.1193 | 0.0 | 0.0000 |
-| 1000 | 0 | 81.2460 | 83.0126 | 7.9895 | 72.3320 | 95.1470 | 0.9580 | 0.33 | 0.8917 | 0.0 | 0.0000 |
-| 1000 | 1 | 76.6820 | 79.3201 | 8.5110 | 71.9160 | 95.4000 | -0.4660 | 0.2972 | 0.8917 | 0.0 | 0.0000 |
-| 1000 | 2 | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | 5 | 74.2255 | 77.0791 | 6.7949 | 71.8690 | 95.1000 | -1.1080 | 0.01761 | 0.07045 | 0.0 | 0.0000 |
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| random_reset (default) | **91.9703 ± 9.7521** | **91.6473 ± 9.7408** |
+| shift | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| swap | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
 
-### survivor_selection
+### Mutation rate
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | generational | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | mu_plus_lambda | 98.2395 | 95.3920 | 6.7939 | 78.1630 | 102.5640 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | steady_state | 98.2395 | 95.3920 | 6.7939 | 78.1630 | 102.5640 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | generational | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | mu_plus_lambda | 89.8660 | 88.7928 | 7.5700 | 74.8100 | 99.5470 | -0.4380 | 0.05127 | 0.1159 | 0.0 | 0.0000 |
-| 250 | steady_state | 90.0175 | 88.8507 | 7.7786 | 74.8100 | 99.5470 | -0.4380 | 0.03863 | 0.1159 | 0.0 | 0.0000 |
-| 1000 | generational | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | mu_plus_lambda | 78.9195 | 80.1552 | 7.8198 | 71.8690 | 95.1470 | 0.0000 | 0.546 | 1 | 0.0 | 0.0000 |
-| 1000 | steady_state | 78.7850 | 79.4781 | 7.4367 | 71.8690 | 95.1000 | -0.0235 | 0.3276 | 0.9829 | 0.0 | 0.0000 |
+![Mutation rate](discussion_mutation_rate.png)
 
-### local_search
+**GA**: at budget 250, 0.2 is best, 13.1% lower than 0.1 (a clear difference).
 
-| Budget | Setting | Median | Mean | Std | Best | Worst | Median diff vs default | Raw p | Holm p | Mean LS evals | Mean LS time (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 100 | GA | 98.2395 | 95.4132 | 6.8180 | 78.1630 | 103.2000 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 100 | MA | 96.6845 | 91.3680 | 8.3718 | 76.6760 | 100.7000 | -3.6615 | 1.598e-05 | 9.587e-05 | 50.0 | 0.0015 |
-| 100 | MA top-k=1 | 96.6845 | 91.3680 | 8.3718 | 76.6760 | 100.7000 | -3.6615 | 1.598e-05 | 9.587e-05 | 50.0 | 0.0015 |
-| 100 | MA top-k=5 | 96.6845 | 91.3680 | 8.3718 | 76.6760 | 100.7000 | -3.6615 | 1.598e-05 | 9.587e-05 | 50.0 | 0.0015 |
-| 100 | MA max shift=1 | 96.4345 | 92.1985 | 7.6398 | 77.2760 | 101.7760 | -3.0785 | 0.0004184 | 0.0008368 | 50.0 | 0.0015 |
-| 100 | MA max shift=5 | 93.1745 | 91.1331 | 8.1178 | 74.2000 | 102.0000 | -3.2600 | 0.0001699 | 0.0005097 | 50.0 | 0.0015 |
-| 100 | MA no group shift | 96.6845 | 91.2712 | 8.4913 | 76.0540 | 100.7000 | -3.6615 | 1.218e-05 | 8.528e-05 | 50.0 | 0.0015 |
-| 250 | GA | 93.0285 | 90.7817 | 7.3580 | 75.4690 | 98.9100 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 250 | MA | 86.1160 | 87.3306 | 9.5366 | 71.9160 | 98.5000 | -1.2315 | 0.06356 | 0.4449 | 200.0 | 0.0059 |
-| 250 | MA top-k=1 | 90.5005 | 88.3485 | 9.1723 | 71.9160 | 98.5850 | -1.1235 | 0.1706 | 0.5954 | 175.6 | 0.0052 |
-| 250 | MA top-k=5 | 86.1160 | 87.3306 | 9.5366 | 71.9160 | 98.5000 | -1.2315 | 0.06356 | 0.4449 | 200.0 | 0.0060 |
-| 250 | MA max shift=1 | 91.5350 | 89.0775 | 8.9440 | 73.3160 | 99.9880 | -0.9550 | 0.1901 | 0.5954 | 160.6 | 0.0049 |
-| 250 | MA max shift=5 | 91.2580 | 87.2300 | 9.9540 | 72.4320 | 97.2470 | -1.1550 | 0.1191 | 0.5954 | 200.0 | 0.0062 |
-| 250 | MA no group shift | 90.5425 | 87.8301 | 9.4819 | 72.5470 | 98.5000 | -1.0390 | 0.1241 | 0.5954 | 199.6 | 0.0060 |
-| 1000 | GA | 76.4140 | 81.4408 | 9.6495 | 71.9160 | 95.1470 | 0.0000 | 1 | 1 | 0.0 | 0.0000 |
-| 1000 | MA | 79.1005 | 82.3235 | 9.6355 | 71.8690 | 96.8470 | 0.6000 | 0.3779 | 1 | 851.3 | 0.0253 |
-| 1000 | MA top-k=1 | 78.6005 | 80.0800 | 8.6214 | 71.8690 | 96.0000 | -0.0235 | 0.7493 | 1 | 757.2 | 0.0229 |
-| 1000 | MA top-k=5 | 79.4160 | 82.8457 | 8.4168 | 71.9160 | 96.8000 | 1.4500 | 0.184 | 1 | 928.5 | 0.0286 |
-| 1000 | MA max shift=1 | 75.5580 | 78.4346 | 7.7861 | 71.8690 | 95.7690 | -0.8050 | 0.07599 | 0.5319 | 654.1 | 0.0199 |
-| 1000 | MA max shift=5 | 79.0505 | 82.7745 | 10.7149 | 71.8690 | 96.7000 | 0.3820 | 0.6084 | 1 | 902.0 | 0.0274 |
-| 1000 | MA no group shift | 79.0050 | 81.5775 | 9.1755 | 71.8690 | 96.9850 | 0.3000 | 0.7493 | 1 | 830.4 | 0.0252 |
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| 0.01 | 97.1727 ± 2.9286 | 90.9263 ± 9.6425 |
+| 0.05 | 96.3837 ± 2.5970 | 88.4797 ± 5.5411 |
+| 0.1 (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| 0.2 | **94.8707 ± 8.1431** | **83.1030 ± 4.4408** |
+| 0.4 | 98.5160 ± 1.2702 | 86.0140 ± 4.5324 |
+
+**MA**: at budget 250, 0.01 is best, 0.0% lower than 0.1 (within the seed-to-seed spread).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| 0.01 | **91.9703 ± 9.7521** | **91.6473 ± 9.7408** |
+| 0.05 | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| 0.1 (default) | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| 0.2 | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| 0.4 | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+
+### Population size
+
+![Population size](discussion_population_size.png)
+
+**GA**: at budget 250, 20 is best, 15.2% lower than 50 (a clear difference).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| 10 | **88.5673 ± 12.0953** | 82.7827 ± 11.2308 |
+| 20 | 92.1793 ± 6.6316 | **81.0810 ± 2.4014** |
+| 50 (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| 100 | 96.7090 ± 4.0566 | 88.5270 ± 7.3392 |
+
+**MA**: at budget 250, 100 is best, 7.2% lower than 50 (within the seed-to-seed spread).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| 10 | 94.2753 ± 8.0855 | 90.3140 ± 12.2355 |
+| 20 | 93.5283 ± 7.3724 | 90.2337 ± 12.1610 |
+| 50 (default) | **91.9703 ± 9.7521** | 91.6473 ± 9.7408 |
+| 100 | 96.7090 ± 4.0566 | **85.0223 ± 10.3863** |
+
+### Local search
+
+![Local search](discussion_local_search.png)
+
+**MA**: at budget 250, MA max_shift=5 is best, 7.5% lower than GA (no local search) (within the seed-to-seed spread).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| GA (no local search) (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| MA default | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| MA top_k=1 | 91.9703 ± 9.7521 | 91.0523 ± 9.2287 |
+| MA top_k=5 | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| MA max_shift=1 | 94.2920 ± 5.6393 | 91.3470 ± 8.9454 |
+| MA max_shift=5 | 93.6213 ± 8.2376 | **88.4773 ± 13.8957** |
+| MA no group shift | **91.8703 ± 9.9253** | 91.6473 ± 9.7408 |
+
+### Survivors' selection
+
+![Survivors' selection](discussion_survivor_selection.png)
+
+**GA**: at budget 250, mu_plus_lambda is best, 11.7% lower than generational (a clear difference).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| generational (default) | **96.9733 ± 2.9766** | 95.6013 ± 3.3291 |
+| mu_plus_lambda | 96.9733 ± 2.9766 | **84.3917 ± 9.4265** |
+| steady_state | 96.9733 ± 2.9766 | 84.3917 ± 9.4265 |
+
+**MA**: at budget 250, the default (generational) is the best setting.
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| generational (default) | **91.9703 ± 9.7521** | **91.6473 ± 9.7408** |
+| mu_plus_lambda | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| steady_state | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+
+### Elitism
+
+![Elitism](discussion_elitism.png)
+
+**GA**: at budget 250, 5 is best, 5.2% lower than 2 (a clear difference).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| 0 | **96.9733 ± 2.9766** | 95.9090 ± 1.6470 |
+| 1 | 96.9733 ± 2.9766 | 94.1233 ± 5.2779 |
+| 2 (default) | 96.9733 ± 2.9766 | 95.6013 ± 3.3291 |
+| 5 | 96.9733 ± 2.9766 | **90.6463 ± 2.8931** |
+
+**MA**: at budget 250, 0 is best, 0.0% lower than 2 (within the seed-to-seed spread).
+
+| Setting | Budget 100 | Budget 250 |
+|---|---|---|
+| 0 | **91.9703 ± 9.7521** | **91.6473 ± 9.7408** |
+| 1 | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| 2 (default) | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |
+| 5 | 91.9703 ± 9.7521 | 91.6473 ± 9.7408 |

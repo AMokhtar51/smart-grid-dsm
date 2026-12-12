@@ -101,6 +101,10 @@ def test_ga_rejects_invalid_settings():
         ga.run_ga(0, budget=60, SURVIVOR_SELECTION="missing")
     with pytest.raises(ValueError):
         ga.run_ga(0, budget=60, PARENT_SELECTION="missing")
+    with pytest.raises(ValueError, match="unknown parameter"):
+        ga.run_ga(0, budget=10, W_PEAK=5.0)
+    with pytest.raises(ValueError, match="unknown parameter"):
+        ga.run_ga(0, budget=10, BOGUS=1)
 
 
 def test_memetic_golden_run_and_instrumentation():
@@ -267,115 +271,36 @@ def test_overrides_no_arguments_is_a_noop():
     _assert_unchanged(snapshot)
 
 
-def test_wilcoxon_signed_rank():
-    assert experiments.wilcoxon_signed_rank([1, 2, 3], [1, 2, 3]) == 1.0
-    assert experiments.wilcoxon_signed_rank([], []) == 1.0
-    assert experiments.wilcoxon_signed_rank(
-        [0] * 10, list(range(1, 11))
-    ) == pytest.approx(0.001953125)
-    assert experiments.wilcoxon_signed_rank([0, 0], [1, 1]) == pytest.approx(0.5)
-
-
-def test_holm_adjust_and_paired_labels():
-    assert experiments.holm_adjust([0.01, 0.04, 0.03]) == pytest.approx(
-        [0.03, 0.06, 0.06]
+def test_memetic_is_deterministic():
+    first = memetic.run_memetic(1, budget=120)
+    second = memetic.run_memetic(1, budget=120)
+    assert first["best_chromosome"] == second["best_chromosome"]
+    assert first["best_result"]["objective"] == pytest.approx(
+        second["best_result"]["objective"]
     )
-    assert experiments.holm_adjust([]) == []
-
-    rows = []
-    for budget in (100, 250):
-        for seed in range(5):
-            for algorithm in ("GA", "MA"):
-                rows.append(
-                    {
-                        "budget": budget,
-                        "seed": seed,
-                        "algorithm": algorithm,
-                        "objective": 50.0 + seed,
-                    }
-                )
-    paired = experiments._paired_rows(rows)
-    assert len(paired) == 2
-    for row in paired:
-        assert row["ma_better"] == 0
-        assert row["ma_worse"] == 0
-        assert row["median_paired_difference"] == 0
-        assert row["p"] == 1.0
-        assert row["p_holm"] == 1.0
-        assert row["label"] == "identical"
-
-    significant = []
-    for seed in range(6):
-        for algorithm, objective in (("GA", 10.0), ("MA", 8.0)):
-            significant.append(
-                {
-                    "budget": 100,
-                    "seed": seed,
-                    "algorithm": algorithm,
-                    "objective": objective,
-                }
-            )
-    [row] = experiments._paired_rows(significant)
-    assert row["ma_better"] == 6
-    assert row["p"] == pytest.approx(0.03125)
-    assert row["p_holm"] == pytest.approx(0.03125)
-    assert row["label"] == "significant"
-
-
-def test_ev_peak_lower_bound_is_validation_only():
-    assert experiments._ev_peak_lower_bound() == pytest.approx(4.7)
-
-
-def test_run_sweep_writes_evidence(tmp_path):
-    rows, bound, chosen, used_fallback = experiments.run_sweep(
-        seeds=[0], budget=30, results_dir=tmp_path
-    )
-    assert len(rows) == 8
-    assert bound == pytest.approx(4.7)
-    assert chosen in (1, 2, 5, 10)
-    assert isinstance(used_fallback, bool)
-    assert {row["algorithm"] for row in rows} == {"GA", "MA"}
-    figure = tmp_path / "tradeoff_cost_peak.png"
-    assert figure.exists() and figure.stat().st_size > 0
-    assert not list(tmp_path.glob("*.csv"))
-
-
-def test_run_benchmark_writes_evidence(tmp_path):
-    rows, best_known = experiments.run_benchmark(
-        seeds=[0], budgets=[30], results_dir=tmp_path
-    )
-    assert len(rows) == 2
-    assert best_known == pytest.approx(min(row["objective"] for row in rows))
-    assert {row["algorithm"] for row in rows} == {"GA", "MA"}
-    figure = tmp_path / "savings_summary.png"
-    assert figure.exists() and figure.stat().st_size > 0
-    assert not list(tmp_path.glob("*.csv"))
 
 
 def test_discussion_settings_have_defaults():
-    settings = experiments._discussion_settings()
-    assert [name for name, _, _ in settings] == [
+    assert list(experiments.FACTORS) == [
         "parent_selection",
         "crossover",
         "mutation",
         "mutation_rate",
         "population_size",
-        "elitism",
-        "survivor_selection",
         "local_search",
+        "survivor_selection",
+        "elitism",
     ]
-    for name, default_label, options in settings:
+    for name, (title, default_label, options, panels) in experiments.FACTORS.items():
         labels = [label for label, _ in options]
         assert default_label in labels, name
+        assert panels
         for label, params in options:
             assert isinstance(label, str)
             assert isinstance(params, dict)
-    by_name = {name: (default, options) for name, default, options in settings}
-    assert dict(by_name["survivor_selection"][1])["steady_state"] == {
+    assert dict(experiments.FACTORS["survivor_selection"][2])["steady_state"] == {
         "SURVIVOR_SELECTION": "steady_state"
     }
-    rate_labels = [label for label, _ in by_name["mutation_rate"][1]]
-    assert rate_labels == [str(rate) for rate in config.MUTATION_RATE_OPTIONS]
 
 
 def test_history_records_cost_and_peak():

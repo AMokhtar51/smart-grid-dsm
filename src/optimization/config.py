@@ -12,49 +12,32 @@ BASELINE_START = {
     "water_heater": 18,
 }
 
-APPLIANCES = {a.name: a for a in load_appliances()}
-APPLIANCES = {name: APPLIANCES[name] for name in APPLIANCE_ORDER}
+_loaded = {a.name: a for a in load_appliances()}
+APPLIANCES = {name: _loaded[name] for name in APPLIANCE_ORDER}
 
 
 def build_jobs(appliances, baseline_start):
-    """Build one start time per job.
-
-    Uninterruptible appliances become one job of ``duration_slots``.
-    Interruptible appliances become ``duration_slots`` one-slot chunk jobs.
-    ``latest_start`` is ``latest_end - duration_h`` (latest_end is exclusive).
-    """
+    """Interruptible appliances become one-slot chunk jobs; others one long job."""
     jobs = []
-    for name in APPLIANCE_ORDER:
+    for name, base in baseline_start.items():
         appliance = appliances[name]
-        base = baseline_start[name]
         if appliance.interruptible:
-            for chunk in range(appliance.duration_slots):
-                jobs.append(
-                    {
-                        "id": f"{name}_{chunk}",
-                        "appliance": name,
-                        "power_kw": appliance.power_kw,
-                        "duration_h": 1,
-                        "earliest_start": appliance.earliest_start,
-                        "latest_start": appliance.latest_end - 1,
-                        "baseline_start": base + chunk,
-                    }
-                )
+            parts = [(f"{name}_{c}", 1, base + c) for c in range(appliance.duration_slots)]
         else:
-            jobs.append(
-                {
-                    "id": name,
-                    "appliance": name,
-                    "power_kw": appliance.power_kw,
-                    "duration_h": appliance.duration_slots,
-                    "earliest_start": appliance.earliest_start,
-                    "latest_start": appliance.latest_end - appliance.duration_slots,
-                    "baseline_start": base,
-                }
-            )
-    for job in jobs:
-        if not job["earliest_start"] <= job["baseline_start"] <= job["latest_start"]:
-            raise ValueError(f"invalid baseline start for job {job['id']}")
+            parts = [(name, appliance.duration_slots, base)]
+        for job_id, duration, start in parts:
+            job = {
+                "id": job_id,
+                "appliance": name,
+                "power_kw": appliance.power_kw,
+                "duration_h": duration,
+                "earliest_start": appliance.earliest_start,
+                "latest_start": appliance.latest_end - duration,
+                "baseline_start": start,
+            }
+            if not job["earliest_start"] <= start <= job["latest_start"]:
+                raise ValueError(f"invalid baseline start for job {job_id}")
+            jobs.append(job)
     return jobs
 
 
@@ -65,21 +48,12 @@ for _job in JOBS:
     SEARCH_SPACE_SIZE *= _job["latest_start"] - _job["earliest_start"] + 1
 
 PRICES = load_pricing().price_vector()
+if len(PRICES) != SLOTS_PER_DAY:
+    raise ValueError(f"PRICES length must be {SLOTS_PER_DAY}")
 
 SOLAR_BY_HOUR = {
-    6: 0.3,
-    7: 0.8,
-    8: 1.5,
-    9: 2.2,
-    10: 2.8,
-    11: 3.2,
-    12: 3.4,
-    13: 3.2,
-    14: 2.8,
-    15: 2.2,
-    16: 1.5,
-    17: 0.8,
-    18: 0.3,
+    6: 0.3, 7: 0.8, 8: 1.5, 9: 2.2, 10: 2.8, 11: 3.2, 12: 3.4,
+    13: 3.2, 14: 2.8, 15: 2.2, 16: 1.5, 17: 0.8, 18: 0.3,
 }
 SOLAR_KW = [SOLAR_BY_HOUR.get(hour, 0.0) for hour in range(SLOTS_PER_DAY)]
 BASE_LOAD_KW = [0.5] * SLOTS_PER_DAY
@@ -110,30 +84,4 @@ LOCAL_SEARCH_GROUP_SHIFT = True
 NUM_SEEDS = 30
 SEEDS = list(range(NUM_SEEDS))
 
-# Experiment grids.  Keep these here so every runner uses one source of truth.
-SWEEP_W_PEAKS = (1, 2, 5, 10)
-BENCHMARK_BUDGETS = (100, 250, 500, 1000, 2000, 5000)
-DISCUSSION_BUDGETS = (100, 250, 1000)
 CONVERGENCE_BUDGET = 2000
-MUTATION_RATE_OPTIONS = (0.01, 0.05, 0.1, 0.2, 0.4)
-
-
-def _validate():
-    for label, values in (("SOLAR_KW", SOLAR_KW), ("BASE_LOAD_KW", BASE_LOAD_KW)):
-        if len(values) != SLOTS_PER_DAY:
-            raise ValueError(f"{label} length must be {SLOTS_PER_DAY}")
-        for value in values:
-            if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
-                raise ValueError(f"{label} entries must be non-negative numbers")
-    if len(PRICES) != SLOTS_PER_DAY:
-        raise ValueError("PRICES length must be 24")
-    if not (isinstance(HOUSEHOLD_LIMIT_KW, (int, float)) and HOUSEHOLD_LIMIT_KW > 0):
-        raise ValueError("HOUSEHOLD_LIMIT_KW must be positive")
-
-
-_validate()
-
-
-if __name__ == "__main__":
-    print(f"N_GENES = {N_GENES}")
-    print(f"SEARCH_SPACE_SIZE = {SEARCH_SPACE_SIZE}")

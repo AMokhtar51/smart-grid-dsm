@@ -1,4 +1,4 @@
-"""Figures for the convergence and one-factor experiments.
+"""Figures for the convergence, savings, profile and one-factor experiments.
 
 Every function takes the rows produced by ``src.experiments`` (a list of dicts
 or a pandas DataFrame), so no intermediate CSV files are needed.
@@ -22,19 +22,13 @@ FACTOR_TITLES = {
     "mutation": "Mutation method",
     "mutation_rate": "Mutation rate",
     "population_size": "Population size",
+    "local_search": "Local search",
     "elitism": "Elitism",
     "survivor_selection": "Survivor selection",
-    "local_search": "Local search",
 }
 
 
-def _frame(data):
-    """Accept either a DataFrame or a list of row dicts."""
-    return data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
-
-
 def save_figure(figure, path):
-    """Save one figure and close it; return the path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(path, dpi=150, bbox_inches="tight")
@@ -42,47 +36,46 @@ def save_figure(figure, path):
     return path
 
 
+def _finish(figure, axis, xlabel, ylabel, title):
+    axis.set_xlabel(xlabel)
+    axis.set_ylabel(ylabel)
+    axis.set_title(title)
+    axis.grid(True, alpha=0.3)
+    axis.legend()
+    figure.tight_layout()
+    return figure
+
+
 def convergence_generation_figure(generations, algorithm="GA"):
     """Best-so-far objective per generation, mean and min-max band across seeds."""
-    data = _frame(generations)
+    data = pd.DataFrame(generations)
     data = data[data["algorithm"] == algorithm]
     grouped = data.groupby("generation")["best_so_far"].agg(["mean", "min", "max"])
     figure, axis = plt.subplots(figsize=(9, 5.5))
     axis.plot(grouped.index, grouped["mean"], label="Mean best-so-far")
     axis.fill_between(
-        grouped.index,
-        grouped["min"],
-        grouped["max"],
-        alpha=0.25,
-        label="Min-max band across seeds",
+        grouped.index, grouped["min"], grouped["max"],
+        alpha=0.25, label="Min-max band across seeds",
     )
-    axis.set_xlabel("Generation")
-    axis.set_ylabel("Best-so-far objective (lower is better)")
-    axis.set_title(
-        f"{algorithm} convergence across generations "
-        f"({data['seed'].nunique()} seeds)"
+    return _finish(
+        figure, axis, "Generation", "Best-so-far objective (lower is better)",
+        f"{algorithm} convergence across generations ({data['seed'].nunique()} seeds)",
     )
-    axis.grid(True, alpha=0.3)
-    axis.legend()
-    figure.tight_layout()
-    return figure
 
 
 def convergence_comparison_figure(evaluations):
     """GA versus MA on the shared evaluation budget."""
-    data = _frame(evaluations)
+    data = pd.DataFrame(evaluations)
     figure, axis = plt.subplots(figsize=(9, 5.5))
     for algorithm in ("GA", "MA"):
         selected = data[data["algorithm"] == algorithm]
         grouped = selected.groupby("evaluation")["best_so_far"].mean()
         axis.plot(grouped.index, grouped.values, label=f"{algorithm} mean")
-    axis.set_xlabel("Evaluations (shared budget)")
-    axis.set_ylabel("Best-so-far objective (lower is better)")
-    axis.set_title("GA vs MA convergence on the shared evaluation budget")
-    axis.grid(True, alpha=0.3)
-    axis.legend()
-    figure.tight_layout()
-    return figure
+    return _finish(
+        figure, axis, "Evaluations (shared budget)",
+        "Best-so-far objective (lower is better)",
+        "GA vs MA convergence on the shared evaluation budget",
+    )
 
 
 def history_figure(histories):
@@ -94,19 +87,15 @@ def history_figure(histories):
             [entry["best_so_far"] for entry in history],
             label=algorithm,
         )
-    axis.set_xlabel("Generation")
-    axis.set_ylabel("Best-so-far objective (lower is better)")
-    axis.set_title("Convergence across generations")
-    axis.grid(True, alpha=0.3)
-    axis.legend()
-    figure.tight_layout()
-    return figure
+    return _finish(
+        figure, axis, "Generation", "Best-so-far objective (lower is better)",
+        "Convergence across generations",
+    )
 
 
 def profile_figure(profile):
     """Stacked appliance bars, net load, price and solar."""
-    profile = _frame(profile)
-    appliances = list(config.APPLIANCES)
+    profile = pd.DataFrame(profile)
     hours = profile["hour"]
     figure, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
     for axis, prefix, title in (
@@ -114,45 +103,32 @@ def profile_figure(profile):
         (axes[1], "optimized", "Optimized"),
     ):
         bottom = pd.Series(0.0, index=profile.index)
-        for index, name in enumerate(appliances):
+        for index, name in enumerate(config.APPLIANCES):
             values = profile[f"{prefix}_{name}"]
             axis.bar(
-                hours,
-                values,
-                bottom=bottom,
-                label=name,
-                color=COLORS[index % len(COLORS)],
-                width=0.85,
+                hours, values, bottom=bottom, label=name,
+                color=COLORS[index % len(COLORS)], width=0.85,
             )
             bottom = bottom + values
         net = profile[f"{prefix}_net_kw"]
         axis.plot(hours, net, color="black", linewidth=2, label="net import after solar")
-        peak_slot = int(net.idxmax())
         axis.annotate(
             f"peak {net.max():.2f} kW",
-            xy=(profile.loc[peak_slot, "hour"], net.max()),
+            xy=(profile.loc[net.idxmax(), "hour"], net.max()),
             xytext=(8, 8),
             textcoords="offset points",
         )
         axis.plot(
-            hours,
-            profile["solar_kw"],
-            color="goldenrod",
-            linestyle=":",
-            linewidth=2,
-            label="solar generation",
+            hours, profile["solar_kw"], color="goldenrod",
+            linestyle=":", linewidth=2, label="solar generation",
         )
         axis.set_ylabel("kW")
         axis.set_title(f"{title} load profile")
         axis.grid(True, alpha=0.2)
     price_axis = axes[1].twinx()
     price_axis.step(
-        hours,
-        profile["price"],
-        where="mid",
-        color="tab:red",
-        linestyle="--",
-        label="price",
+        hours, profile["price"], where="mid",
+        color="tab:red", linestyle="--", label="price",
     )
     price_axis.set_ylabel("Price (per kWh)", color="tab:red")
     price_axis.tick_params(axis="y", labelcolor="tab:red")
@@ -167,101 +143,64 @@ def profile_figure(profile):
     return figure
 
 
-def discussion_figure(discussion, experiment):
-    """Mean +/- std objective per setting across the discussion budgets."""
-    data = _frame(discussion)
+def discussion_figure(discussion, experiment, title=None):
+    """Mean +/- std objective per setting across budgets, one panel per row ``panel``."""
+    data = pd.DataFrame(discussion)
     data = data[data["experiment"] == experiment]
     if data.empty:
         raise ValueError(f"no discussion rows for experiment {experiment!r}")
-    settings = list(dict.fromkeys(data["setting"].astype(str)))
-    figure, axis = plt.subplots(figsize=(9, 5.5))
-    for index, setting in enumerate(settings):
-        selected = data[data["setting"].astype(str) == setting]
-        grouped = (
-            selected.groupby("budget")["objective"]
-            .agg(["mean", "std"])
-            .sort_index()
-            .fillna(0.0)
-        )
-        color = COLORS[index % len(COLORS)]
-        axis.plot(
-            grouped.index,
-            grouped["mean"],
-            marker="o",
-            color=color,
-            label=setting,
-        )
-        axis.fill_between(
-            grouped.index,
-            grouped["mean"] - grouped["std"],
-            grouped["mean"] + grouped["std"],
-            color=color,
-            alpha=0.15,
-        )
-    axis.set_xlabel("Evaluation budget (log scale)")
-    axis.set_ylabel("Mean best objective (lower is better)")
-    axis.set_title(
-        f"{FACTOR_TITLES.get(experiment, experiment)}: "
-        "mean +/- std across seeds"
+    data = data.assign(setting=data["setting"].astype(str))
+    panels = list(dict.fromkeys(data["panel"])) if "panel" in data.columns else [None]
+    figure, axes = plt.subplots(
+        1, len(panels), figsize=(7 * len(panels) if len(panels) > 1 else 9, 5.5), squeeze=False
     )
-    axis.set_xscale("log")
-    axis.grid(True, alpha=0.3)
-    axis.legend(title="Setting", fontsize=8)
+    heading = title or FACTOR_TITLES.get(experiment, experiment)
+    for axis, panel in zip(axes[0], panels):
+        panel_data = data if panel is None else data[data["panel"] == panel]
+        for index, setting in enumerate(dict.fromkeys(panel_data["setting"])):
+            grouped = (
+                panel_data[panel_data["setting"] == setting]
+                .groupby("budget")["objective"]
+                .agg(["mean", "std"])
+                .sort_index()
+                .fillna(0.0)
+            )
+            color = COLORS[index % len(COLORS)]
+            axis.plot(grouped.index, grouped["mean"], marker="o", color=color, label=setting)
+            axis.fill_between(
+                grouped.index,
+                grouped["mean"] - grouped["std"],
+                grouped["mean"] + grouped["std"],
+                color=color, alpha=0.15,
+            )
+        axis.set_xscale("log")
+        axis.set_xlabel("Evaluation budget (log scale)")
+        axis.set_ylabel("Mean best objective (lower is better)")
+        axis.set_title(str(panel) if panel is not None else f"{heading}: mean +/- std across seeds")
+        axis.grid(True, alpha=0.3)
+        axis.legend(title="Setting", fontsize=8)
+    if any(panel is not None for panel in panels):
+        figure.suptitle(f"{heading}: mean +/- std across seeds")
     figure.tight_layout()
     return figure
 
 
 def savings_figure(savings):
     """Baseline versus best-found cost and peak."""
-    data = _frame(savings)
+    data = pd.DataFrame(savings)
     if data.empty:
         raise ValueError("no savings rows")
     row = data.iloc[0]
     labels = ["baseline", "best found"]
     figure, axes = plt.subplots(1, 2, figsize=(11, 4.5))
-    axes[0].bar(labels, [row["baseline_cost"], row["optimized_cost"]])
-    axes[0].set_ylabel("Cost")
-    axes[0].set_title("Cost: baseline vs best found")
-    axes[0].grid(True, axis="y", alpha=0.3)
-
-    axes[1].bar(labels, [row["baseline_peak"], row["optimized_peak"]])
-    axes[1].set_ylabel("Peak net import (kW)")
-    axes[1].set_title("Peak: baseline vs best found")
-    axes[1].grid(True, axis="y", alpha=0.3)
+    for axis, key, ylabel, title in (
+        (axes[0], "cost", "Cost", "Cost: baseline vs best found"),
+        (axes[1], "peak", "Peak net import (kW)", "Peak: baseline vs best found"),
+    ):
+        axis.bar(labels, [row[f"baseline_{key}"], row[f"optimized_{key}"]])
+        axis.set_ylabel(ylabel)
+        axis.set_title(title)
+        axis.grid(True, axis="y", alpha=0.3)
     figure.suptitle("Savings summary")
-    figure.tight_layout()
-    return figure
-
-
-def tradeoff_figure(sweep):
-    """Cost-versus-peak trade-off from the W_PEAK sweep."""
-    data = _frame(sweep)
-    grouped = (
-        data.groupby(["w_peak", "algorithm"])[["cost", "peak"]]
-        .mean()
-        .reset_index()
-    )
-    figure, axis = plt.subplots(figsize=(8, 5.5))
-    for algorithm, marker in (("GA", "o"), ("MA", "s")):
-        selected = grouped[grouped["algorithm"] == algorithm]
-        axis.plot(
-            selected["peak"],
-            selected["cost"],
-            marker=marker,
-            label=algorithm,
-        )
-        for _, row in selected.iterrows():
-            axis.annotate(
-                f"w={int(row['w_peak'])}",
-                (row["peak"], row["cost"]),
-                xytext=(5, 4),
-                textcoords="offset points",
-                fontsize=8,
-            )
-    axis.set_xlabel("Mean peak net import (kW)")
-    axis.set_ylabel("Mean cost")
-    axis.set_title("Cost-vs-peak trade-off from the W_PEAK sweep")
-    axis.grid(True, alpha=0.3)
-    axis.legend()
     figure.tight_layout()
     return figure

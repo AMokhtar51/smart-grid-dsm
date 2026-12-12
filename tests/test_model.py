@@ -8,9 +8,9 @@ from src.constraints import (
     Appliance,
     PricingTiers,
     SLOTS_PER_DAY,
+    Tier,
     load_appliances,
     load_pricing,
-    validate_slot,
 )
 from src.optimization import config, evaluator
 
@@ -107,7 +107,7 @@ def test_baseline_chromosome_and_profiles():
     assert evaluator.net_profile(chromosome) == pytest.approx(
         EXPECTED_BASELINE_NET
     )
-    assert evaluator.baseline_net_profile() == pytest.approx(
+    assert evaluator.before_after_profiles(chromosome)["baseline"] == pytest.approx(
         [max(0.0, load + 0.5 - solar) for load, solar in zip(
             EXPECTED_BASELINE_LOAD, config.SOLAR_KW
         )]
@@ -220,47 +220,23 @@ def test_solar_and_base_load_can_be_disabled():
     assert net == pytest.approx(evaluator.load_profile(chromosome))
 
 
-def test_validate_slot():
-    assert validate_slot(0) == 0
-    assert validate_slot(SLOTS_PER_DAY - 1) == 23
-    with pytest.raises(TypeError):
-        validate_slot(True)
-    with pytest.raises(TypeError):
-        validate_slot("4")
-    with pytest.raises(ValueError):
-        validate_slot(-1)
-    with pytest.raises(ValueError):
-        validate_slot(SLOTS_PER_DAY)
-
-
 def test_appliance_schema_validation():
-    good = {
-        "name": "test",
-        "power_kw": 1.5,
-        "duration_slots": 2,
-        "interruptible": False,
-        "earliest_start": 4,
-        "latest_end": 10,
-        "assumed": True,
-        "assumed_fields": ["interruptible"],
-        "n_cycles": 3,
-    }
-    appliance = Appliance.from_dict(good)
-    assert appliance.to_dict()["assumed_fields"] == ["interruptible"]
-    assert appliance.to_dict()["n_cycles"] == 3
+    appliance = Appliance(
+        name="test",
+        power_kw=1.5,
+        duration_slots=2,
+        interruptible=False,
+        earliest_start=4,
+        latest_end=10,
+    )
+    assert appliance.name == "test"
 
     with pytest.raises(ValueError):
-        Appliance.from_dict({key: value for key, value in good.items() if key != "name"})
+        Appliance("test", 0, 2, False, 4, 10)
     with pytest.raises(ValueError):
-        Appliance.from_dict({**good, "power_kw": 0})
+        Appliance("test", 1.5, 7, False, 4, 10)
     with pytest.raises(ValueError):
-        Appliance.from_dict({**good, "duration_slots": 7})
-    with pytest.raises(ValueError):
-        Appliance.from_dict({**good, "earliest_start": 10})
-    with pytest.raises(ValueError):
-        Appliance.from_dict({**good, "assumed_fields": ["made_up"]})
-    with pytest.raises(ValueError):
-        Appliance.from_dict({**good, "assumed": 1})
+        Appliance("test", 1.5, 2, False, 10, 10)
 
 
 def test_load_appliances_rejects_duplicates(tmp_path):
@@ -295,15 +271,8 @@ def test_shipped_appliances_and_missing_file(tmp_path):
     appliances = load_appliances()
     assert [appliance.name for appliance in appliances] == config.APPLIANCE_ORDER
     assert appliances[0].power_kw == pytest.approx(0.369)
-    assert appliances[2].assumed is True
-    assert appliances[2].assumed_fields == (
-        "power_kw",
-        "duration_slots",
-        "interruptible",
-        "earliest_start",
-        "latest_end",
-    )
-    with pytest.raises(FileNotFoundError, match="src.data.collect"):
+    assert appliances[2].interruptible is True
+    with pytest.raises(FileNotFoundError):
         load_appliances(tmp_path / "missing.json")
 
 
@@ -322,34 +291,28 @@ def test_pricing_tiers_and_validation(tmp_path):
         [0.5] * 6 + [1.0] * 11 + [2.0] * 5 + [1.0] * 2
     )
 
+    payload = {
+        "tiers": [
+            {
+                "name": t.name,
+                "start_hour": t.start_hour,
+                "end_hour": t.end_hour,
+                "price_per_kwh": t.price_per_kwh,
+            }
+            for t in pricing.tiers
+        ]
+    }
     path = tmp_path / "pricing.json"
-    path.write_text(json.dumps(pricing.to_dict()), encoding="utf-8")
-    assert PricingTiers.load(path).price_vector() == pricing.price_vector()
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_pricing(path).price_vector() == pricing.price_vector()
 
     with pytest.raises(ValueError):
-        PricingTiers.from_config({"tiers": []})
-    with pytest.raises(ValueError):
-        PricingTiers.from_config({"slots_per_day": 12, "tiers": pricing.to_dict()["tiers"]})
-    with pytest.raises(ValueError):
-        PricingTiers.from_config(
-            {"tiers": [{"name": "x", "start_hour": 0, "end_hour": 24, "price_per_kwh": -1}]}
-        )
-    with pytest.raises(ValueError, match="contiguously"):
-        PricingTiers.from_config(
-            {"tiers": [{"name": "x", "start_hour": 1, "end_hour": 24, "price_per_kwh": 1}]}
-        )
-    with pytest.raises(ValueError, match="contiguously"):
-        PricingTiers.from_config(
-            {
-                "tiers": [
-                    {"name": "a", "start_hour": 0, "end_hour": 8, "price_per_kwh": 1},
-                    {"name": "b", "start_hour": 7, "end_hour": 24, "price_per_kwh": 2},
-                ]
-            }
-        )
-    with pytest.raises(ValueError, match="coverage"):
-        PricingTiers.from_config(
-            {"tiers": [{"name": "a", "start_hour": 0, "end_hour": 23, "price_per_kwh": 1}]}
-        )
-    with pytest.raises(ValueError):
-        PricingTiers.from_config([])
+        PricingTiers([])
+    with pytest.raises(ValueError, match="non-negative"):
+        PricingTiers([Tier("x", 0, 24, -1.0)])
+    with pytest.raises(ValueError, match="0..23"):
+        PricingTiers([Tier("x", 1, 24, 1.0)])
+    with pytest.raises(ValueError, match="0..23"):
+        PricingTiers([Tier("a", 0, 8, 1.0), Tier("b", 7, 24, 2.0)])
+    with pytest.raises(ValueError, match="0..23"):
+        PricingTiers([Tier("a", 0, 23, 1.0)])

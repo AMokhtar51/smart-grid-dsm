@@ -172,23 +172,23 @@ def test_plot_figures_accept_rows_directly():
     assert figure is not None
     plt.close(figure)
 
-    sweep = [
-        {"w_peak": 1, "algorithm": "GA", "cost": 20.0, "peak": 7.5},
-        {"w_peak": 10, "algorithm": "GA", "cost": 26.0, "peak": 4.8},
+    evaluations = [
+        {"algorithm": "GA", "evaluation": 1, "best_so_far": 100.0},
+        {"algorithm": "MA", "evaluation": 1, "best_so_far": 95.0},
     ]
-    figure = plots.tradeoff_figure(sweep)
+    figure = plots.convergence_comparison_figure(evaluations)
     assert figure is not None
     plt.close(figure)
 
 
 def test_discussion_and_savings_figures():
     discussion = [
-        {"experiment": "mutation", "setting": "a", "budget": 100, "objective": 90.0},
-        {"experiment": "mutation", "setting": "b", "budget": 100, "objective": 80.0},
-        {"experiment": "mutation", "setting": "a", "budget": 250, "objective": 80.0},
-        {"experiment": "mutation", "setting": "b", "budget": 250, "objective": 70.0},
+        {"experiment": "mutation", "panel": "GA", "setting": "a", "budget": 100, "objective": 90.0},
+        {"experiment": "mutation", "panel": "GA", "setting": "b", "budget": 100, "objective": 80.0},
+        {"experiment": "mutation", "panel": "MA", "setting": "a", "budget": 250, "objective": 80.0},
+        {"experiment": "mutation", "panel": "MA", "setting": "b", "budget": 250, "objective": 70.0},
     ]
-    figure = plots.discussion_figure(discussion, "mutation")
+    figure = plots.discussion_figure(discussion, "mutation", "Mutation method")
     assert figure is not None
     plt.close(figure)
 
@@ -210,10 +210,8 @@ def test_discussion_and_savings_figures():
 
 
 def test_experiments_write_figures_and_no_csvs(tmp_path):
-    experiments.run_sweep(seeds=[0], budget=20, results_dir=tmp_path)
     experiments.run_convergence(seeds=[0], budget=60, results_dir=tmp_path)
     for name in (
-        "tradeoff_cost_peak.png",
         "convergence_ga.png",
         "convergence_ma.png",
         "convergence_compare.png",
