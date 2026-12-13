@@ -6,6 +6,7 @@ import pytest
 
 from src import experiments
 from src.optimization import config, evaluator, ga, memetic, operators
+from src.optimization import overrides as overrides_module
 from src.optimization.memetic import group_shift_candidates
 from src.optimization.overrides import overrides
 
@@ -62,6 +63,38 @@ def test_operators_stay_in_bounds():
         operators.crossover([1], [2, 3], 0.5, random.Random(0))
 
 
+def test_two_point_and_uniform_crossover_and_short_swap():
+    parent1 = [1, 2, 3, 4, 5]
+    parent2 = [6, 7, 8, 9, 10]
+
+    # A zero rate (and any parent shorter than the method's minimum) copies.
+    assert operators.crossover_two_point(
+        parent1, parent2, 0.0, random.Random(0)
+    ) == (parent1, parent2)
+    assert operators.crossover_two_point([1, 2], [3, 4], 1.0, random.Random(0)) == (
+        [1, 2],
+        [3, 4],
+    )
+    assert operators.crossover_uniform(
+        parent1, parent2, 0.0, random.Random(0)
+    ) == (parent1, parent2)
+
+    child1, child2 = operators.crossover_two_point(
+        parent1, parent2, 1.0, random.Random(1)
+    )
+    split = next(
+        (a, b)
+        for a in range(1, len(parent1) - 1)
+        for b in range(a + 1, len(parent1))
+        if child1 == parent1[:a] + parent2[a:b] + parent1[b:]
+        and child2 == parent2[:a] + parent1[a:b] + parent2[b:]
+    )
+    assert 0 < split[0] < split[1] < len(parent1)
+
+    # swap mutation leaves a one-gene chromosome untouched.
+    assert operators.mutate_swap([5], [(0, 10)], 1.0, random.Random(0)) == [5]
+
+
 def test_ga_is_deterministic_and_respects_budget():
     first = ga.run_ga(1, budget=60, record_history=True)
     second = ga.run_ga(1, budget=60, record_history=True)
@@ -105,6 +138,61 @@ def test_ga_rejects_invalid_settings():
         ga.run_ga(0, budget=10, W_PEAK=5.0)
     with pytest.raises(ValueError, match="unknown parameter"):
         ga.run_ga(0, budget=10, BOGUS=1)
+
+
+def test_ga_supports_roulette_and_rank_parent_selection():
+    for method in ("roulette", "rank"):
+        out = ga.run_ga(4, budget=80, PARENT_SELECTION=method)
+        assert out["evaluations_used"] == 80
+        assert all(
+            low <= gene <= high
+            for gene, (low, high) in zip(out["best_chromosome"], BOUNDS)
+        )
+        assert out["best_result"]["objective"] == pytest.approx(
+            evaluator.evaluate(out["best_chromosome"])["objective"]
+        )
+
+
+def test_ga_supports_mu_plus_lambda_survival():
+    first = ga.run_ga(2, budget=80, SURVIVOR_SELECTION="mu_plus_lambda")
+    second = ga.run_ga(2, budget=80, SURVIVOR_SELECTION="mu_plus_lambda")
+    assert first["best_chromosome"] == second["best_chromosome"]
+    assert first["best_result"]["feasible"] is True
+    assert 0 < first["evaluations_used"] <= 80
+
+
+def test_ga_stops_offspring_creation_at_budget_boundary():
+    # Four evaluations build the population, the fifth is the first child;
+    # the second child must not be created or evaluated.
+    out = ga.run_ga(0, budget=5, POPULATION_SIZE=4, ELITISM=2)
+    assert out["evaluations_used"] == 5
+    assert len(out["best_chromosome"]) == config.N_GENES
+
+
+def test_ga_rejects_non_integer_and_boolean_genes():
+    assert ga.to_int(3) == 3
+    with pytest.raises(TypeError, match="boolean"):
+        ga.to_int(True)
+    with pytest.raises(TypeError):
+        ga.to_int(1.5)
+    with pytest.raises(ValueError, match="unknown survivor"):
+        ga._select_survivors([], [], 0, "missing")
+
+
+def test_selection_helpers_handle_degenerate_inputs():
+    class HighRandom:
+        def random(self):
+            return 2.0
+
+    population = [([0], {"objective": 0.0}), ([1], {"objective": 1.0})]
+    assert ga._roulette_select(population, HighRandom()) == [1]
+    assert ga._rank_select(population, HighRandom()) == [1]
+
+    # Once only elites remain, steady-state has no worse individual to replace.
+    survivors = ga._select_survivors(
+        population[:1], [([2], {"objective": 0.5})], 1, "steady_state"
+    )
+    assert survivors == population[:1]
 
 
 def test_memetic_golden_run_and_instrumentation():
@@ -202,6 +290,32 @@ def test_local_search_helper_improves_and_respects_budget():
     assert all(low <= gene <= high for gene, (low, high) in zip(improved, BOUNDS))
 
 
+def test_local_search_exits_immediately_and_on_tight_budget():
+    evaluator.reset_eval_count()
+    start = evaluator.baseline_chromosome()
+    assert memetic.local_search(start, budget=0) == start
+    assert evaluator.eval_count() == 0
+
+    evaluator.reset_eval_count()
+    improved = memetic.local_search(start, budget=20)
+    assert evaluator.eval_count() <= 21
+    assert all(low <= gene <= high for gene, (low, high) in zip(improved, BOUNDS))
+
+
+def test_hill_climb_stops_group_shifts_at_budget(monkeypatch):
+    evaluator.reset_eval_count()
+    start = evaluator.baseline_chromosome()
+    result = evaluator.evaluate(start)  # count = 1
+    monkeypatch.setattr(memetic, "_shift_list", lambda max_shift: [])
+    monkeypatch.setattr(
+        memetic, "group_shift_candidates", lambda *args: [list(start)] * 3
+    )
+
+    memetic._hill_climb(start, result, evaluator.evaluate, 2, BOUNDS, 1, True)
+
+    assert evaluator.eval_count() == 2
+
+
 def test_memetic_rejects_invalid_settings():
     with pytest.raises(ValueError):
         memetic.run_memetic(0, budget=10, POPULATION_SIZE=0)
@@ -291,6 +405,15 @@ def test_overrides_restore_after_errors():
     _assert_unchanged(snapshot)
     with pytest.raises(ValueError):
         with overrides(w_peak="bad"):
+            pass
+    _assert_unchanged(snapshot)
+
+
+def test_overrides_rejects_ineffective_w_peak(monkeypatch):
+    snapshot = _snapshot()
+    monkeypatch.setattr(overrides_module, "_baseline_objective", lambda: 1.0)
+    with pytest.raises(ValueError, match="did not change"):
+        with overrides(w_peak=2.0):
             pass
     _assert_unchanged(snapshot)
 

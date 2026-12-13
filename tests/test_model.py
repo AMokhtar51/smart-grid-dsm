@@ -1,9 +1,11 @@
 """Constraints, instance shape, and evaluator golden values."""
 
+import importlib
 import json
 
 import pytest
 
+import src.constraints as constraints_module
 from src.constraints import (
     Appliance,
     PricingTiers,
@@ -185,6 +187,14 @@ def test_window_violations_and_non_integer_genes():
     assert result["load_profile"][18] == pytest.approx(9.0)
     assert evaluator.appliance_runs(fractional)[0]["label"] == ""
 
+    # A job pushed past midnight still counts its window violation but must
+    # not index outside the 24-slot day.
+    overflow = evaluator.baseline_chromosome()
+    overflow[0] = 23
+    result = evaluator.evaluate(overflow)
+    assert result["load_profile"][23] == pytest.approx(0.369)
+    assert result["violations"] >= 1
+
 
 def test_interrupted_runs_are_sorted_for_display():
     chromosome = evaluator.baseline_chromosome()
@@ -316,3 +326,33 @@ def test_pricing_tiers_and_validation(tmp_path):
         PricingTiers([Tier("a", 0, 8, 1.0), Tier("b", 7, 24, 2.0)])
     with pytest.raises(ValueError, match="0..23"):
         PricingTiers([Tier("a", 0, 23, 1.0)])
+
+
+def test_build_jobs_rejects_baseline_outside_the_window():
+    baseline = dict(config.BASELINE_START)
+    baseline["washing_machine"] = 0
+    with pytest.raises(ValueError, match="invalid baseline start"):
+        config.build_jobs(config.APPLIANCES, baseline)
+
+
+def test_config_rejects_wrong_price_vector_length(monkeypatch):
+    class FakePricing:
+        def price_vector(self):
+            return [1.0] * (SLOTS_PER_DAY - 1)
+
+    monkeypatch.setattr(constraints_module, "load_pricing", FakePricing)
+    try:
+        with pytest.raises(ValueError, match="PRICES length"):
+            importlib.reload(config)
+    finally:
+        # Undo the patch first, then rebuild the real module-level instance.
+        monkeypatch.undo()
+        importlib.reload(config)
+
+
+def test_savings_handles_zero_baseline_cost():
+    chromosome = [8, 14, 10, 11, 12, 13, 5, 6, 7]
+    savings = evaluator.savings(chromosome, prices=[0.0] * SLOTS_PER_DAY)
+    assert savings["baseline_cost"] == 0.0
+    assert savings["optimized_cost"] == 0.0
+    assert savings["cost_savings_pct"] == 0.0

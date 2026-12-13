@@ -5,9 +5,6 @@ prices, with solar generation, a base load and a 10 kW household cap.
 Two optimisers are compared: a genetic algorithm (GA) and a memetic algorithm
 (MA, GA plus local search).
 
-The full write-up, literature review and references are in
-[`report/REPORT.md`](report/REPORT.md). Its schematic figures are checked in and
-can be regenerated with `python report/make_figures.py`.
 
 ## Instance
 
@@ -52,10 +49,11 @@ pip install -r requirements.txt
 python3 -m pytest
 ```
 
-45 tests cover constraints, evaluator goldens, operators, deterministic GA/MA
-runs, equal-condition budgets, execution timing, local-search counters,
-override restoration and penalty dominance, experiment outputs, GUI compute
-logic and figure generation.
+65 tests cover constraints, evaluator goldens, operators, all parent/survivor
+selection methods, deterministic GA/MA runs, equal-condition budgets, execution
+timing, local-search counters and budget edges, override restoration and
+penalty dominance, the full experiment pipeline and analysis output, GUI compute
+logic and rendering, and figure generation.
 
 ## Run the experiments
 

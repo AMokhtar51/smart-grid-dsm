@@ -132,13 +132,14 @@ mean execution times, and plots (`results/discussion_<factor>.png` and
 
 ## Tests
 
-`python3 -m pytest` runs 45 tests in three files: `tests/test_model.py`,
+`python3 -m pytest` runs 65 tests in three files: `tests/test_model.py`,
 `tests/test_algorithms.py`, and `tests/test_app_logic.py`. They pin the
-instance, baseline and 4.7 kW goldens, violation handling, operators,
-deterministic GA/MA runs, equal conditions, execution timing, local-search
-counters and group shifts, override restoration and penalty dominance,
-experiment figure outputs, GUI compute logic, and figure generation from
-in-memory rows.
+instance, baseline and 4.7 kW goldens, violation handling, every operator and
+parent/survivor selection method, deterministic GA/MA runs, equal conditions,
+execution timing, local-search counters, budget edges and group shifts,
+override restoration and penalty dominance, the full experiment pipeline
+(including `analysis.md`), experiment figure outputs, GUI compute logic and
+rendering, and figure generation from in-memory rows.
 
 The GUI is `streamlit run src/gui/app.py`. It exposes algorithm,
 budget, seed, peak weight, GA/MA parameters and an editable appliance table
